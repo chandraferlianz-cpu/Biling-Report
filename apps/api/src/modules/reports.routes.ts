@@ -1,0 +1,614 @@
+import { Router } from 'express';
+import ExcelJS from 'exceljs';
+import PDFDocument from 'pdfkit';
+import { prisma } from '../lib/prisma';
+import { env } from '../config/env';
+import { requireAuth } from '../lib/auth';
+import { createMikrotikAdapter } from '../integrations/mikrotik';
+import { formatRupiah } from '../integrations/whatsapp';
+
+const router = Router();
+router.use(requireAuth);
+
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+function parseDateRange(query: Record<string, unknown>) {
+  const now = new Date();
+  const year = query.year ? Number(query.year) : now.getFullYear();
+  const month = query.month ? Number(query.month) : now.getMonth() + 1;
+  const start = query.startDate
+    ? new Date(String(query.startDate))
+    : new Date(year, month - 1, 1);
+  const end = query.endDate
+    ? new Date(`${String(query.endDate)}T23:59:59.999Z`)
+    : new Date(year, month, 0, 23, 59, 59, 999);
+  return { start, end, month, year };
+}
+
+// 1. Dashboard KPI Utama
+router.get('/dashboard', async (_req, res, next) => {
+  try {
+    const now = new Date();
+    const month = now.getMonth() + 1;
+    const year = now.getFullYear();
+    const startOfMonth = new Date(year, month - 1, 1);
+    const endOfMonth = new Date(year, month, 0, 23, 59, 59, 999);
+
+    const [
+      customerStats,
+      currentMonthInvoices,
+      currentMonthPayments,
+      currentMonthExpenses,
+      unpaidInvoices,
+      routers,
+      recentPayments,
+      failedSyncCount,
+    ] = await Promise.all([
+      prisma.customer.groupBy({ by: ['status'], _count: { id: true } }),
+      prisma.invoice.findMany({
+        where: { periodMonth: month, periodYear: year },
+        select: { totalAmount: true, paidAmount: true, status: true },
+      }),
+      prisma.payment.aggregate({
+        where: { paidAt: { gte: startOfMonth, lte: endOfMonth } },
+        _sum: { amount: true },
+        _count: { id: true },
+      }),
+      prisma.expense.aggregate({
+        where: { expenseDate: { gte: startOfMonth, lte: endOfMonth } },
+        _sum: { amount: true },
+      }),
+      prisma.invoice.findMany({
+        where: { status: { in: ['UNPAID', 'PARTIAL', 'OVERDUE'] } },
+        select: { totalAmount: true, paidAmount: true },
+      }),
+      prisma.router.findMany({
+        where: { isActive: true },
+        include: { _count: { select: { customers: true } } },
+      }),
+      prisma.payment.findMany({
+        take: 6,
+        orderBy: { paidAt: 'desc' },
+        include: {
+          invoice: {
+            select: {
+              invoiceNo: true,
+              customer: { select: { fullName: true, customerCode: true } },
+            },
+          },
+        },
+      }),
+      prisma.mikrotikSyncLog.count({ where: { status: 'FAILED' } }),
+    ]);
+
+    // Hitung sesi online PPPoE dari router aktif
+    let totalOnlineSessions = 0;
+    const routerSummaries = await Promise.all(
+      routers.map(async (r) => {
+        try {
+          const adapter = createMikrotikAdapter(r);
+          const active = await adapter.listActiveSessions();
+          totalOnlineSessions += active.length;
+          return {
+            id: r.id,
+            name: r.name,
+            areaPop: r.areaPop,
+            protocol: r.protocol,
+            status: 'ONLINE',
+            rosVersion: r.rosVersion || '7.x',
+            totalCustomers: r._count.customers,
+            onlineCount: active.length,
+          };
+        } catch {
+          return {
+            id: r.id,
+            name: r.name,
+            areaPop: r.areaPop,
+            protocol: r.protocol,
+            status: 'OFFLINE',
+            rosVersion: r.rosVersion || '-',
+            totalCustomers: r._count.customers,
+            onlineCount: 0,
+          };
+        }
+      }),
+    );
+
+    // Trend 6 bulan terakhir (Pendapatan vs Pengeluaran)
+    const monthlyTrend: Array<{ label: string; revenue: number; expense: number; profit: number }> = [];
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(year, month - 1 - i, 1);
+      const mStart = new Date(d.getFullYear(), d.getMonth(), 1);
+      const mEnd = new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999);
+      const [rev, exp] = await Promise.all([
+        prisma.payment.aggregate({
+          where: { paidAt: { gte: mStart, lte: mEnd } },
+          _sum: { amount: true },
+        }),
+        prisma.expense.aggregate({
+          where: { expenseDate: { gte: mStart, lte: mEnd } },
+          _sum: { amount: true },
+        }),
+      ]);
+      const revenue = Number(rev._sum.amount ?? 0);
+      const expense = Number(exp._sum.amount ?? 0);
+      monthlyTrend.push({
+        label: `${MONTH_SHORT[d.getMonth()]} ${d.getFullYear()}`,
+        revenue,
+        expense,
+        profit: revenue - expense,
+      });
+    }
+
+    const statusMap = Object.fromEntries(customerStats.map((s) => [s.status, s._count.id]));
+    const totalBilledMonth = currentMonthInvoices.reduce((s, inv) => s + Number(inv.totalAmount), 0);
+    const totalPaidMonth = currentMonthInvoices.reduce((s, inv) => s + Number(inv.paidAmount), 0);
+    const collectionRate = totalBilledMonth > 0 ? Math.round((totalPaidMonth / totalBilledMonth) * 100) : 0;
+    const totalArrears = unpaidInvoices.reduce(
+      (s, inv) => s + Math.max(0, Number(inv.totalAmount) - Number(inv.paidAmount)),
+      0,
+    );
+    const monthlyRevenue = Number(currentMonthPayments._sum.amount ?? 0);
+    const monthlyExpense = Number(currentMonthExpenses._sum.amount ?? 0);
+
+    res.json({
+      period: { month, year },
+      kpi: {
+        totalCustomers: Object.values(statusMap).reduce((a, b) => a + b, 0),
+        activeCustomers: statusMap.ACTIVE ?? 0,
+        isolatedCustomers: statusMap.ISOLATED ?? 0,
+        onlinePppoe: totalOnlineSessions,
+        monthlyRevenue,
+        monthlyExpense,
+        netProfit: monthlyRevenue - monthlyExpense,
+        totalBilledMonth,
+        collectionRate,
+        totalArrears,
+        unpaidInvoiceCount: unpaidInvoices.length,
+        failedSyncCount,
+      },
+      routers: routerSummaries,
+      monthlyTrend,
+      recentPayments,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 2. Laporan Pendapatan (Revenue)
+router.get('/revenue', async (req, res, next) => {
+  try {
+    const { start, end } = parseDateRange(req.query as Record<string, unknown>);
+    const method = typeof req.query.method === 'string' && req.query.method !== 'ALL' ? req.query.method : undefined;
+    const routerId = typeof req.query.routerId === 'string' && req.query.routerId !== 'ALL' ? req.query.routerId : undefined;
+
+    const payments = await prisma.payment.findMany({
+      where: {
+        paidAt: { gte: start, lte: end },
+        ...(method ? { method: method as never } : {}),
+        ...(routerId ? { invoice: { customer: { routerId } } } : {}),
+      },
+      include: {
+        cashier: { select: { name: true } },
+        invoice: {
+          include: {
+            customer: {
+              include: {
+                package: { select: { name: true, bandwidthLabel: true } },
+                router: { select: { name: true, areaPop: true } },
+              },
+            },
+          },
+        },
+      },
+      orderBy: { paidAt: 'desc' },
+    });
+
+    const totalRevenue = payments.reduce((sum, p) => sum + Number(p.amount), 0);
+    const byMethod: Record<string, { count: number; total: number }> = {};
+    const byPackage: Record<string, { count: number; total: number }> = {};
+    const byRouter: Record<string, { count: number; total: number }> = {};
+
+    for (const p of payments) {
+      const amt = Number(p.amount);
+      byMethod[p.method] = {
+        count: (byMethod[p.method]?.count ?? 0) + 1,
+        total: (byMethod[p.method]?.total ?? 0) + amt,
+      };
+      const pkgName = p.invoice.customer.package.name;
+      byPackage[pkgName] = {
+        count: (byPackage[pkgName]?.count ?? 0) + 1,
+        total: (byPackage[pkgName]?.total ?? 0) + amt,
+      };
+      const routerName = `${p.invoice.customer.router.name} (${p.invoice.customer.router.areaPop})`;
+      byRouter[routerName] = {
+        count: (byRouter[routerName]?.count ?? 0) + 1,
+        total: (byRouter[routerName]?.total ?? 0) + amt,
+      };
+    }
+
+    res.json({
+      range: { start, end },
+      summary: { totalRevenue, transactionCount: payments.length },
+      byMethod,
+      byPackage,
+      byRouter,
+      transactions: payments,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 3. Laporan Rekonsiliasi Kasir (Setoran Harian)
+router.get('/cashier-reconciliation', async (req, res, next) => {
+  try {
+    const { start, end } = parseDateRange(req.query as Record<string, unknown>);
+    const payments = await prisma.payment.findMany({
+      where: {
+        paidAt: { gte: start, lte: end },
+        method: { in: ['CASH', 'BANK_TRANSFER'] },
+      },
+      include: {
+        cashier: { select: { id: true, name: true, email: true } },
+      },
+    });
+
+    const map = new Map<
+      string,
+      { cashierName: string; cashTotal: number; transferTotal: number; txCount: number; grandTotal: number }
+    >();
+
+    for (const p of payments) {
+      const key = p.cashier?.id ?? 'system';
+      const entry = map.get(key) ?? {
+        cashierName: p.cashier?.name ?? 'Otomatis / Sistem',
+        cashTotal: 0,
+        transferTotal: 0,
+        txCount: 0,
+        grandTotal: 0,
+      };
+      const amt = Number(p.amount);
+      if (p.method === 'CASH') entry.cashTotal += amt;
+      else entry.transferTotal += amt;
+      entry.txCount += 1;
+      entry.grandTotal += amt;
+      map.set(key, entry);
+    }
+
+    res.json({
+      range: { start, end },
+      cashiers: Array.from(map.values()),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 4. Laporan Tunggakan / Aging Piutang
+router.get('/arrears', async (_req, res, next) => {
+  try {
+    const now = new Date();
+    const invoices = await prisma.invoice.findMany({
+      where: { status: { in: ['UNPAID', 'PARTIAL', 'OVERDUE'] } },
+      include: {
+        customer: {
+          include: {
+            package: { select: { name: true, bandwidthLabel: true } },
+            router: { select: { name: true, areaPop: true } },
+          },
+        },
+      },
+      orderBy: { dueDate: 'asc' },
+    });
+
+    const buckets = {
+      notDueYet: { count: 0, total: 0 },
+      days1to7: { count: 0, total: 0 },
+      days8to30: { count: 0, total: 0 },
+      over30Days: { count: 0, total: 0 },
+    };
+
+    const items = invoices.map((inv) => {
+      const remaining = Math.max(0, Number(inv.totalAmount) - Number(inv.paidAmount));
+      const daysOverdue = Math.floor((now.getTime() - inv.dueDate.getTime()) / 86400000);
+      let bucket = 'Belum Jatuh Tempo';
+      if (daysOverdue <= 0) {
+        buckets.notDueYet.count += 1;
+        buckets.notDueYet.total += remaining;
+      } else if (daysOverdue <= 7) {
+        bucket = '1 - 7 Hari';
+        buckets.days1to7.count += 1;
+        buckets.days1to7.total += remaining;
+      } else if (daysOverdue <= 30) {
+        bucket = '8 - 30 Hari';
+        buckets.days8to30.count += 1;
+        buckets.days8to30.total += remaining;
+      } else {
+        bucket = '> 30 Hari';
+        buckets.over30Days.count += 1;
+        buckets.over30Days.total += remaining;
+      }
+
+      return {
+        id: inv.id,
+        invoiceNo: inv.invoiceNo,
+        period: `${MONTH_SHORT[inv.periodMonth - 1]} ${inv.periodYear}`,
+        dueDate: inv.dueDate,
+        daysOverdue: Math.max(0, daysOverdue),
+        bucket,
+        remaining,
+        status: inv.status,
+        paymentToken: inv.paymentToken,
+        customer: inv.customer,
+      };
+    });
+
+    res.json({
+      totalArrears: items.reduce((s, i) => s + i.remaining, 0),
+      totalInvoices: items.length,
+      buckets,
+      items,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 5. Laporan Laba/Rugi & Arus Kas (Profit & Loss)
+router.get('/profit-loss', async (req, res, next) => {
+  try {
+    const { start, end } = parseDateRange(req.query as Record<string, unknown>);
+    const [payments, expenses] = await Promise.all([
+      prisma.payment.findMany({ where: { paidAt: { gte: start, lte: end } } }),
+      prisma.expense.findMany({
+        where: { expenseDate: { gte: start, lte: end } },
+        orderBy: { expenseDate: 'desc' },
+      }),
+    ]);
+
+    const totalRevenue = payments.reduce((s, p) => s + Number(p.amount), 0);
+    const totalExpense = expenses.reduce((s, e) => s + Number(e.amount), 0);
+    const netProfit = totalRevenue - totalExpense;
+    const profitMargin = totalRevenue > 0 ? Math.round((netProfit / totalRevenue) * 100) : 0;
+
+    const expenseByCategory: Record<string, number> = {};
+    for (const e of expenses) {
+      expenseByCategory[e.category] = (expenseByCategory[e.category] ?? 0) + Number(e.amount);
+    }
+
+    res.json({
+      range: { start, end },
+      totalRevenue,
+      totalExpense,
+      netProfit,
+      profitMargin,
+      expenseByCategory,
+      expenses,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 6. Export Excel (.xlsx) Laporan Lengkap Multi-Sheet
+router.get('/export/excel', async (req, res, next) => {
+  try {
+    const { start, end, month, year } = parseDateRange(req.query as Record<string, unknown>);
+    const [payments, expenses, arrears] = await Promise.all([
+      prisma.payment.findMany({
+        where: { paidAt: { gte: start, lte: end } },
+        include: {
+          cashier: { select: { name: true } },
+          invoice: {
+            include: {
+              customer: { include: { package: true, router: true } },
+            },
+          },
+        },
+        orderBy: { paidAt: 'desc' },
+      }),
+      prisma.expense.findMany({
+        where: { expenseDate: { gte: start, lte: end } },
+        orderBy: { expenseDate: 'desc' },
+      }),
+      prisma.invoice.findMany({
+        where: { status: { in: ['UNPAID', 'PARTIAL', 'OVERDUE'] } },
+        include: { customer: { include: { package: true, router: true } } },
+        orderBy: { dueDate: 'asc' },
+      }),
+    ]);
+
+    const wb = new ExcelJS.Workbook();
+    wb.creator = env.ISP_NAME;
+    wb.created = new Date();
+
+    // Sheet 1: Ringkasan Laba Rugi
+    const totalRev = payments.reduce((s, p) => s + Number(p.amount), 0);
+    const totalExp = expenses.reduce((s, e) => s + Number(e.amount), 0);
+    const totalArr = arrears.reduce((s, i) => s + Math.max(0, Number(i.totalAmount) - Number(i.paidAmount)), 0);
+
+    const sheetSummary = wb.addWorksheet('Ringkasan Keuangan');
+    sheetSummary.columns = [
+      { header: 'Metrik', key: 'metric', width: 32 },
+      { header: 'Nilai (IDR)', key: 'value', width: 22 },
+    ];
+    sheetSummary.addRows([
+      { metric: 'Nama ISP', value: env.ISP_NAME },
+      { metric: 'Periode Laporan', value: `${MONTH_SHORT[month - 1]} ${year}` },
+      { metric: 'Total Pendapatan Masuk', value: totalRev },
+      { metric: 'Total Pengeluaran Operasional', value: totalExp },
+      { metric: 'Laba Bersih (Net Profit)', value: totalRev - totalExp },
+      { metric: 'Total Piutang / Tunggakan Aktif', value: totalArr },
+    ]);
+    sheetSummary.getRow(1).font = { bold: true };
+
+    // Sheet 2: Pendapatan
+    const sheetRev = wb.addWorksheet('Pendapatan');
+    sheetRev.columns = [
+      { header: 'Tanggal Bayar', key: 'paidAt', width: 18 },
+      { header: 'No. Pembayaran', key: 'paymentNo', width: 22 },
+      { header: 'No. Invoice', key: 'invoiceNo', width: 22 },
+      { header: 'Pelanggan', key: 'customer', width: 24 },
+      { header: 'Paket', key: 'pkg', width: 20 },
+      { header: 'Router/POP', key: 'router', width: 20 },
+      { header: 'Metode', key: 'method', width: 16 },
+      { header: 'Kasir / Gateway', key: 'actor', width: 18 },
+      { header: 'Nominal (IDR)', key: 'amount', width: 18 },
+    ];
+    payments.forEach((p) => {
+      sheetRev.addRow({
+        paidAt: p.paidAt.toISOString().slice(0, 10),
+        paymentNo: p.paymentNo,
+        invoiceNo: p.invoice.invoiceNo,
+        customer: p.invoice.customer.fullName,
+        pkg: p.invoice.customer.package.name,
+        router: p.invoice.customer.router.name,
+        method: p.method,
+        actor: p.cashier?.name || p.gatewayName || 'Online',
+        amount: Number(p.amount),
+      });
+    });
+    sheetRev.getRow(1).font = { bold: true };
+
+    // Sheet 3: Tunggakan
+    const sheetArr = wb.addWorksheet('Tunggakan');
+    sheetArr.columns = [
+      { header: 'No. Invoice', key: 'invoiceNo', width: 22 },
+      { header: 'Kode Pelanggan', key: 'code', width: 16 },
+      { header: 'Nama Pelanggan', key: 'name', width: 24 },
+      { header: 'No. WhatsApp', key: 'wa', width: 18 },
+      { header: 'Status Pelanggan', key: 'status', width: 16 },
+      { header: 'Jatuh Tempo', key: 'dueDate', width: 15 },
+      { header: 'Sisa Tagihan (IDR)', key: 'remaining', width: 18 },
+    ];
+    arrears.forEach((i) => {
+      sheetArr.addRow({
+        invoiceNo: i.invoiceNo,
+        code: i.customer.customerCode,
+        name: i.customer.fullName,
+        wa: i.customer.phoneWa,
+        status: i.customer.status,
+        dueDate: i.dueDate.toISOString().slice(0, 10),
+        remaining: Math.max(0, Number(i.totalAmount) - Number(i.paidAmount)),
+      });
+    });
+    sheetArr.getRow(1).font = { bold: true };
+
+    // Sheet 4: Pengeluaran
+    const sheetExp = wb.addWorksheet('Pengeluaran');
+    sheetExp.columns = [
+      { header: 'Tanggal', key: 'date', width: 15 },
+      { header: 'Kategori', key: 'category', width: 18 },
+      { header: 'Keterangan', key: 'desc', width: 38 },
+      { header: 'Nominal (IDR)', key: 'amount', width: 18 },
+    ];
+    expenses.forEach((e) => {
+      sheetExp.addRow({
+        date: e.expenseDate.toISOString().slice(0, 10),
+        category: e.category,
+        desc: e.description,
+        amount: Number(e.amount),
+      });
+    });
+    sheetExp.getRow(1).font = { bold: true };
+
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="laporan-billing-${year}-${String(month).padStart(2, '0')}.xlsx"`,
+    );
+    await wb.xlsx.write(res);
+    res.end();
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 7. Export PDF Ringkasan Laporan Bulanan
+router.get('/export/pdf', async (req, res, next) => {
+  try {
+    const { start, end, month, year } = parseDateRange(req.query as Record<string, unknown>);
+    const [payments, expenses, arrears] = await Promise.all([
+      prisma.payment.findMany({
+        where: { paidAt: { gte: start, lte: end } },
+        include: { invoice: { include: { customer: true } } },
+        orderBy: { paidAt: 'desc' },
+        take: 40,
+      }),
+      prisma.expense.findMany({
+        where: { expenseDate: { gte: start, lte: end } },
+        orderBy: { expenseDate: 'desc' },
+      }),
+      prisma.invoice.findMany({
+        where: { status: { in: ['UNPAID', 'PARTIAL', 'OVERDUE'] } },
+      }),
+    ]);
+
+    const totalRev = payments.reduce((s, p) => s + Number(p.amount), 0);
+    const totalExp = expenses.reduce((s, e) => s + Number(e.amount), 0);
+    const totalArr = arrears.reduce((s, i) => s + Math.max(0, Number(i.totalAmount) - Number(i.paidAmount)), 0);
+
+    const doc = new PDFDocument({ margin: 45, size: 'A4' });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="laporan-billing-${year}-${String(month).padStart(2, '0')}.pdf"`,
+    );
+    doc.pipe(res);
+
+    doc.fontSize(18).font('Helvetica-Bold').text(env.ISP_NAME);
+    doc.fontSize(10).font('Helvetica').fillColor('#475569').text(`${env.ISP_ADDRESS} | Telp: ${env.ISP_PHONE}`);
+    doc.moveDown(0.5);
+    doc.fontSize(13).font('Helvetica-Bold').fillColor('#0f172a').text(`LAPORAN KEUANGAN & BILLING — ${MONTH_SHORT[month - 1].toUpperCase()} ${year}`);
+    doc.moveDown(1);
+
+    // Ringkasan KPI
+    doc.fontSize(11).font('Helvetica-Bold').text('1. Ringkasan Keuangan');
+    doc.moveDown(0.3);
+    doc.fontSize(10).font('Helvetica');
+    doc.text(`Total Pendapatan Masuk      : ${formatRupiah(totalRev)}`);
+    doc.text(`Total Pengeluaran           : ${formatRupiah(totalExp)}`);
+    doc.text(`Laba Bersih (Net Profit)    : ${formatRupiah(totalRev - totalExp)}`);
+    doc.text(`Total Tunggakan Aktif       : ${formatRupiah(totalArr)} (${arrears.length} invoice)`);
+    doc.moveDown(1);
+
+    // Daftar Pembayaran Terbaru
+    doc.fontSize(11).font('Helvetica-Bold').text('2. Rincian Pembayaran Masuk');
+    doc.moveDown(0.4);
+    doc.fontSize(9).font('Helvetica');
+    if (payments.length === 0) {
+      doc.text('Belum ada transaksi pembayaran pada periode ini.');
+    } else {
+      payments.forEach((p, idx) => {
+        doc.text(
+          `${idx + 1}. [${p.paidAt.toISOString().slice(0, 10)}] ${p.invoice.customer.fullName} — ${p.invoice.invoiceNo} (${p.method}) : ${formatRupiah(Number(p.amount))}`,
+        );
+      });
+    }
+
+    doc.moveDown(1);
+    doc.fontSize(11).font('Helvetica-Bold').text('3. Rincian Pengeluaran Operasional');
+    doc.moveDown(0.4);
+    doc.fontSize(9).font('Helvetica');
+    if (expenses.length === 0) {
+      doc.text('Tidak ada catatan pengeluaran pada periode ini.');
+    } else {
+      expenses.forEach((e, idx) => {
+        doc.text(
+          `${idx + 1}. [${e.expenseDate.toISOString().slice(0, 10)}] (${e.category}) ${e.description} : ${formatRupiah(Number(e.amount))}`,
+        );
+      });
+    }
+
+    doc.end();
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;

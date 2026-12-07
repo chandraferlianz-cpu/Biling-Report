@@ -1,0 +1,97 @@
+import cron from 'node-cron';
+import { Queue, Worker } from 'bullmq';
+import IORedis from 'ioredis';
+import { env } from '../config/env';
+import { generateMonthlyInvoices, runAutoIsolirJob, sendDueDateReminders } from './billing-engine';
+import { isolateCustomerOnMikrotik, syncCustomerToMikrotik, unisolateCustomerOnMikrotik } from '../integrations/mikrotik';
+
+let mikrotikQueue: Queue | null = null;
+let mikrotikWorker: Worker | null = null;
+
+export function initBackgroundWorkers() {
+  // 1. Setup BullMQ + Redis untuk antrean sinkronisasi MikroTik (dengan retry otomatis)
+  try {
+    const connection = new IORedis(env.REDIS_URL, {
+      maxRetriesPerRequest: null,
+      enableReadyCheck: false,
+      retryStrategy: (times) => (times > 3 ? null : Math.min(times * 500, 2000)),
+    });
+
+    connection.on('error', () => {
+      // Redis opsional saat pengembangan; fallback langsung ke eksekusi in-process
+    });
+
+    mikrotikQueue = new Queue('mikrotik-sync', {
+      connection,
+      defaultJobOptions: {
+        attempts: 4,
+        backoff: { type: 'exponential', delay: 30000 },
+        removeOnComplete: 100,
+        removeOnFail: 200,
+      },
+    });
+
+    mikrotikWorker = new Worker(
+      'mikrotik-sync',
+      async (job) => {
+        const { customerId, action } = job.data as { customerId: string; action: string };
+        if (action === 'ISOLATE') {
+          const res = await isolateCustomerOnMikrotik(customerId);
+          if (!res.ok) throw new Error(res.error);
+        } else if (action === 'UNISOLATE') {
+          const res = await unisolateCustomerOnMikrotik(customerId);
+          if (!res.ok) throw new Error(res.error);
+        } else {
+          const res = await syncCustomerToMikrotik(customerId, 'UPDATE_SECRET');
+          if (!res.ok) throw new Error(res.error);
+        }
+      },
+      { connection },
+    );
+
+    mikrotikWorker.on('error', () => {
+      // ignore transient redis connection errors
+    });
+  } catch {
+    mikrotikQueue = null;
+  }
+
+  // 2. Penjadwalan Cron Harian (Generate Invoice, Auto-Isolir, Pengingat WA)
+  if (env.ENABLE_CRON === 'true') {
+    // Setiap tanggal 1 jam 00:05 WIB -> terbitkan invoice bulanan otomatis
+    cron.schedule('5 0 1 * *', async () => {
+      try {
+        console.log('[CRON] Menjalankan generate invoice bulanan...');
+        await generateMonthlyInvoices({ sendWhatsApp: true, prorateNewCustomers: true });
+      } catch (err) {
+        console.error('[CRON] Gagal generate invoice:', err);
+      }
+    });
+
+    // Setiap hari jam 00:15 -> jalankan auto-isolir pelanggan lewat masa tenggang
+    cron.schedule('15 0 * * *', async () => {
+      try {
+        console.log('[CRON] Menjalankan pengecekan auto-isolir...');
+        await runAutoIsolirJob();
+      } catch (err) {
+        console.error('[CRON] Gagal auto-isolir:', err);
+      }
+    });
+
+    // Setiap hari jam 09:00 -> kirim pengingat WA H-3 jatuh tempo
+    cron.schedule('0 9 * * *', async () => {
+      try {
+        console.log('[CRON] Mengirim pengingat tagihan WhatsApp...');
+        await sendDueDateReminders(3);
+      } catch (err) {
+        console.error('[CRON] Gagal pengingat WA:', err);
+      }
+    });
+  }
+}
+
+export async function enqueueMikrotikRetry(customerId: string, action: 'SYNC' | 'ISOLATE' | 'UNISOLATE') {
+  if (mikrotikQueue) {
+    await mikrotikQueue.add(`mikrotik-${action.toLowerCase()}`, { customerId, action });
+  }
+}

@@ -1,0 +1,285 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  OWNER
+  ADMIN
+  CASHIER
+  TECHNICIAN
+}
+
+enum RouterProtocol {
+  REST_HTTPS
+  REST_HTTP
+  API_TCP
+  SIMULATOR
+}
+
+enum IsolirMode {
+  CHANGE_PROFILE
+  DISABLE_SECRET
+}
+
+enum CustomerStatus {
+  ACTIVE
+  ISOLATED
+  SUSPENDED
+  TERMINATED
+}
+
+enum InvoiceStatus {
+  UNPAID
+  PARTIAL
+  PAID
+  OVERDUE
+  VOID
+}
+
+enum PaymentMethod {
+  CASH
+  BANK_TRANSFER
+  PG_QRIS
+  PG_VA
+  PG_EWALLET
+}
+
+enum ExpenseCategory {
+  BANDWIDTH
+  ELECTRICITY
+  SALARY
+  EQUIPMENT
+  MAINTENANCE
+  OTHER
+}
+
+enum SyncAction {
+  CREATE_SECRET
+  UPDATE_SECRET
+  ISOLATE
+  UNISOLATE
+  KICK_ACTIVE
+  PULL_SYNC
+  TEST_CONNECTION
+}
+
+enum SyncStatus {
+  PENDING
+  SUCCESS
+  FAILED
+}
+
+enum NotificationType {
+  INVOICE_NEW
+  REMINDER
+  OVERDUE
+  ISOLATED
+  RECEIPT
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENT
+  FAILED
+}
+
+model User {
+  id           String    @id @default(uuid())
+  name         String
+  email        String    @unique
+  passwordHash String    @map("password_hash")
+  role         UserRole  @default(CASHIER)
+  isActive     Boolean   @default(true) @map("is_active")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  payments Payment[]
+  expenses Expense[]
+
+  @@map("users")
+}
+
+model Router {
+  id                String         @id @default(uuid())
+  name              String
+  areaPop           String         @map("area_pop")
+  host              String
+  port              Int            @default(443)
+  protocol          RouterProtocol @default(REST_HTTPS)
+  username          String
+  passwordEncrypted String         @map("password_encrypted")
+  isolirProfile     String         @default("ISOLIR") @map("isolir_profile")
+  isolirMode        IsolirMode     @default(CHANGE_PROFILE) @map("isolir_mode")
+  isActive          Boolean        @default(true) @map("is_active")
+  lastSeenAt        DateTime?      @map("last_seen_at")
+  lastStatus        String?        @map("last_status")
+  rosVersion        String?        @map("ros_version")
+  createdAt         DateTime       @default(now()) @map("created_at")
+  updatedAt         DateTime       @updatedAt @map("updated_at")
+
+  customers Customer[]
+  syncLogs  MikrotikSyncLog[]
+
+  @@map("routers")
+}
+
+model Package {
+  id              String   @id @default(uuid())
+  code            String   @unique
+  name            String
+  bandwidthLabel  String   @map("bandwidth_label")
+  mikrotikProfile String   @map("mikrotik_profile")
+  price           Decimal  @db.Decimal(12, 2)
+  taxPercent      Decimal  @default(0) @map("tax_percent") @db.Decimal(5, 2)
+  description     String?
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  customers Customer[]
+
+  @@map("packages")
+}
+
+model Customer {
+  id               String         @id @default(uuid())
+  customerCode     String         @unique @map("customer_code")
+  fullName         String         @map("full_name")
+  phoneWa          String         @map("phone_wa")
+  address          String
+  odpInfo          String?        @map("odp_info")
+  routerId         String         @map("router_id")
+  packageId        String         @map("package_id")
+  pppoeUsername    String         @map("pppoe_username")
+  pppoePassword    String         @map("pppoe_password")
+  mikrotikSecretId String?        @map("mikrotik_secret_id")
+  billingDay       Int            @default(10) @map("billing_day")
+  graceDays        Int            @default(3) @map("grace_days")
+  status           CustomerStatus @default(ACTIVE)
+  installedAt      DateTime       @default(now()) @map("installed_at")
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+
+  router           Router            @relation(fields: [routerId], references: [id])
+  package          Package           @relation(fields: [packageId], references: [id])
+  invoices         Invoice[]
+  syncLogs         MikrotikSyncLog[]
+  notificationLogs NotificationLog[]
+
+  @@unique([routerId, pppoeUsername])
+  @@index([routerId])
+  @@index([packageId])
+  @@index([status])
+  @@map("customers")
+}
+
+model Invoice {
+  id           String        @id @default(uuid())
+  invoiceNo    String        @unique @map("invoice_no")
+  customerId   String        @map("customer_id")
+  periodMonth  Int           @map("period_month")
+  periodYear   Int           @map("period_year")
+  issueDate    DateTime      @map("issue_date")
+  dueDate      DateTime      @map("due_date")
+  subtotal     Decimal       @db.Decimal(12, 2)
+  discount     Decimal       @default(0) @db.Decimal(12, 2)
+  taxAmount    Decimal       @default(0) @map("tax_amount") @db.Decimal(12, 2)
+  totalAmount  Decimal       @map("total_amount") @db.Decimal(12, 2)
+  paidAmount   Decimal       @default(0) @map("paid_amount") @db.Decimal(12, 2)
+  status       InvoiceStatus @default(UNPAID)
+  paymentToken String        @unique @map("payment_token")
+  notes        String?
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+
+  customer         Customer          @relation(fields: [customerId], references: [id])
+  payments         Payment[]
+  notificationLogs NotificationLog[]
+
+  @@unique([customerId, periodMonth, periodYear])
+  @@index([status, dueDate])
+  @@map("invoices")
+}
+
+model Payment {
+  id          String        @id @default(uuid())
+  paymentNo   String        @unique @map("payment_no")
+  invoiceId   String        @map("invoice_id")
+  amount      Decimal       @db.Decimal(12, 2)
+  method      PaymentMethod
+  gatewayName String?       @map("gateway_name")
+  gatewayRef  String?       @unique @map("gateway_ref")
+  cashierId   String?       @map("cashier_id")
+  paidAt      DateTime      @default(now()) @map("paid_at")
+  notes       String?
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id])
+  cashier User?   @relation(fields: [cashierId], references: [id])
+
+  @@index([paidAt])
+  @@index([method])
+  @@map("payments")
+}
+
+model Expense {
+  id          String          @id @default(uuid())
+  expenseDate DateTime        @map("expense_date")
+  category    ExpenseCategory
+  description String
+  amount      Decimal         @db.Decimal(12, 2)
+  createdById String          @map("created_by_id")
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+
+  createdBy User @relation(fields: [createdById], references: [id])
+
+  @@index([expenseDate])
+  @@index([category])
+  @@map("expenses")
+}
+
+model MikrotikSyncLog {
+  id           String     @id @default(uuid())
+  routerId     String     @map("router_id")
+  customerId   String?    @map("customer_id")
+  action       SyncAction
+  status       SyncStatus @default(PENDING)
+  payload      Json?
+  errorMessage String?    @map("error_message")
+  retryCount   Int        @default(0) @map("retry_count")
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+
+  router   Router    @relation(fields: [routerId], references: [id])
+  customer Customer? @relation(fields: [customerId], references: [id])
+
+  @@index([routerId, createdAt])
+  @@index([status])
+  @@map("mikrotik_sync_logs")
+}
+
+model NotificationLog {
+  id               String             @id @default(uuid())
+  customerId       String             @map("customer_id")
+  invoiceId        String?            @map("invoice_id")
+  type             NotificationType
+  recipientPhone   String             @map("recipient_phone")
+  messageBody      String             @map("message_body")
+  status           NotificationStatus @default(QUEUED)
+  providerName     String?            @map("provider_name")
+  providerResponse String?            @map("provider_response")
+  sentAt           DateTime?          @map("sent_at")
+  createdAt        DateTime           @default(now()) @map("created_at")
+
+  customer Customer @relation(fields: [customerId], references: [id])
+  invoice  Invoice? @relation(fields: [invoiceId], references: [id])
+
+  @@index([createdAt])
+  @@map("notification_logs")
+}

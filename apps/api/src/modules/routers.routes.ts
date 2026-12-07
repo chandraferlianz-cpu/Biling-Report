@@ -1,0 +1,146 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { prisma } from '../lib/prisma';
+import { encryptSecret } from '../lib/crypto';
+import { requireAuth, requireRoles } from '../lib/auth';
+import {
+  createMikrotikAdapter,
+  importSecretsFromMikrotik,
+  testRouterConnection,
+} from '../integrations/mikrotik';
+
+const router = Router();
+router.use(requireAuth);
+
+const createRouterSchema = z.object({
+  name: z.string().min(2),
+  areaPop: z.string().min(2),
+  host: z.string().min(1),
+  port: z.coerce.number().int().min(1).max(65535).default(443),
+  protocol: z.enum(['REST_HTTPS', 'REST_HTTP', 'API_TCP', 'SIMULATOR']).default('REST_HTTPS'),
+  username: z.string().min(1),
+  password: z.string().min(1),
+  isolirProfile: z.string().default('ISOLIR'),
+  isolirMode: z.enum(['CHANGE_PROFILE', 'DISABLE_SECRET']).default('CHANGE_PROFILE'),
+});
+
+const updateRouterSchema = createRouterSchema.partial().extend({
+  isActive: z.boolean().optional(),
+});
+
+router.get('/', async (_req, res, next) => {
+  try {
+    const routers = await prisma.router.findMany({
+      include: {
+        _count: { select: { customers: true, syncLogs: true } },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    res.json(
+      routers.map(({ passwordEncrypted: _p, ...r }) => r),
+    );
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/', requireRoles('OWNER', 'ADMIN', 'TECHNICIAN'), async (req, res, next) => {
+  try {
+    const body = createRouterSchema.parse(req.body);
+    const created = await prisma.router.create({
+      data: {
+        name: body.name,
+        areaPop: body.areaPop,
+        host: body.host,
+        port: body.port,
+        protocol: body.protocol,
+        username: body.username,
+        passwordEncrypted: encryptSecret(body.password),
+        isolirProfile: body.isolirProfile,
+        isolirMode: body.isolirMode,
+      },
+    });
+    const { passwordEncrypted: _p, ...safe } = created;
+    res.status(201).json(safe);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/:id', requireRoles('OWNER', 'ADMIN', 'TECHNICIAN'), async (req, res, next) => {
+  try {
+    const body = updateRouterSchema.parse(req.body);
+    const data: Record<string, unknown> = { ...body };
+    delete data.password;
+    if (body.password) {
+      data.passwordEncrypted = encryptSecret(body.password);
+    }
+
+    const updated = await prisma.router.update({
+      where: { id: String(req.params.id) },
+      data,
+    });
+    const { passwordEncrypted: _p, ...safe } = updated;
+    res.json(safe);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/test', async (req, res, next) => {
+  try {
+    const result = await testRouterConnection(String(req.params.id));
+    res.json(result);
+  } catch (err) {
+    res.status(502).json({
+      connected: false,
+      error: err instanceof Error ? err.message : 'Gagal terhubung ke router MikroTik',
+    });
+  }
+});
+
+router.get('/:id/profiles', async (req, res, next) => {
+  try {
+    const r = await prisma.router.findUniqueOrThrow({ where: { id: String(req.params.id) } });
+    const adapter = createMikrotikAdapter(r);
+    const profiles = await adapter.listProfiles();
+    res.json(profiles);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:id/active', async (req, res, next) => {
+  try {
+    const r = await prisma.router.findUniqueOrThrow({ where: { id: String(req.params.id) } });
+    const adapter = createMikrotikAdapter(r);
+    const sessions = await adapter.listActiveSessions();
+    res.json(sessions);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/kick', requireRoles('OWNER', 'ADMIN', 'TECHNICIAN'), async (req, res, next) => {
+  try {
+    const { username } = z.object({ username: z.string().min(1) }).parse(req.body);
+    const r = await prisma.router.findUniqueOrThrow({ where: { id: String(req.params.id) } });
+    const adapter = createMikrotikAdapter(r);
+    const result = await adapter.kickActiveSession(username);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/import-secrets', requireRoles('OWNER', 'ADMIN', 'TECHNICIAN'), async (req, res, next) => {
+  try {
+    const { defaultPackageId } = z.object({ defaultPackageId: z.string().uuid() }).parse(req.body);
+    const result = await importSecretsFromMikrotik(String(req.params.id), defaultPackageId);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;

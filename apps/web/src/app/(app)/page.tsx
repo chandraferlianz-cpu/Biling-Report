@@ -1,0 +1,283 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
+import {
+  Users,
+  Wifi,
+  TrendingUp,
+  AlertTriangle,
+  RefreshCw,
+  ArrowRight,
+  Router as RouterIcon,
+} from 'lucide-react';
+import { apiFetch, formatDateTime, formatRupiah, METHOD_LABELS, MONTH_NAMES } from '@/lib/api';
+import { TrendChart, TrendPoint } from '@/components/TrendChart';
+
+interface DashboardData {
+  period: { month: number; year: number };
+  kpi: {
+    totalCustomers: number;
+    activeCustomers: number;
+    isolatedCustomers: number;
+    onlinePppoe: number;
+    monthlyRevenue: number;
+    monthlyExpense: number;
+    netProfit: number;
+    totalBilledMonth: number;
+    collectionRate: number;
+    totalArrears: number;
+    unpaidInvoiceCount: number;
+    failedSyncCount: number;
+  };
+  routers: Array<{
+    id: string;
+    name: string;
+    areaPop: string;
+    protocol: string;
+    status: string;
+    rosVersion: string;
+    totalCustomers: number;
+    onlineCount: number;
+  }>;
+  monthlyTrend: TrendPoint[];
+  recentPayments: Array<{
+    id: string;
+    paymentNo: string;
+    amount: string;
+    method: string;
+    paidAt: string;
+    invoice: {
+      invoiceNo: string;
+      customer: { fullName: string; customerCode: string };
+    };
+  }>;
+}
+
+export default function DashboardPage() {
+  const [data, setData] = useState<DashboardData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  async function load() {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await apiFetch<DashboardData>('/reports/dashboard');
+      setData(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memuat dashboard');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  if (loading && !data) {
+    return <div style={{ padding: 24, color: 'var(--text-secondary)' }}>Memuat ringkasan operasional...</div>;
+  }
+
+  if (error && !data) {
+    return <div className="alert alert-danger">{error}</div>;
+  }
+
+  const kpi = data!.kpi;
+
+  return (
+    <div>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Ringkasan Billing & Jaringan</h1>
+          <p className="page-subtitle">
+            Periode {MONTH_NAMES[data!.period.month - 1]} {data!.period.year} — pantauan pendapatan, tunggakan, dan koneksi PPPoE MikroTik.
+          </p>
+        </div>
+        <div className="actions-row">
+          <button type="button" className="btn btn-secondary" onClick={load} disabled={loading}>
+            <RefreshCw size={14} />
+            Muat Ulang
+          </button>
+          <Link href="/billing" className="btn btn-primary">
+            Buka Kasir & Tagihan
+            <ArrowRight size={14} />
+          </Link>
+        </div>
+      </div>
+
+      <section className="kpi-grid">
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Pendapatan Bulan Ini</span>
+            <TrendingUp size={16} color="var(--brand)" />
+          </div>
+          <div className="kpi-value">{formatRupiah(kpi.monthlyRevenue)}</div>
+          <div className="kpi-foot">
+            <span className="badge badge-success">Collection {kpi.collectionRate}%</span>
+            <span>Laba: {formatRupiah(kpi.netProfit)}</span>
+          </div>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Total Tunggakan Aktif</span>
+            <AlertTriangle size={16} color="var(--danger)" />
+          </div>
+          <div className="kpi-value" style={{ color: kpi.totalArrears > 0 ? 'var(--danger)' : undefined }}>
+            {formatRupiah(kpi.totalArrears)}
+          </div>
+          <div className="kpi-foot">
+            <span className="badge badge-danger">{kpi.unpaidInvoiceCount} invoice</span>
+            <span>{kpi.isolatedCustomers} pelanggan terisolir</span>
+          </div>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Pelanggan PPPoE</span>
+            <Users size={16} color="var(--info)" />
+          </div>
+          <div className="kpi-value">{kpi.totalCustomers}</div>
+          <div className="kpi-foot">
+            <span className="badge badge-success">{kpi.activeCustomers} aktif</span>
+            <span className="badge badge-warning">{kpi.isolatedCustomers} isolir</span>
+          </div>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Sesi PPPoE Online</span>
+            <Wifi size={16} color="var(--success)" />
+          </div>
+          <div className="kpi-value">{kpi.onlinePppoe}</div>
+          <div className="kpi-foot">
+            <span>{data!.routers.length} router POP aktif</span>
+            {kpi.failedSyncCount > 0 && (
+              <span className="badge badge-danger">{kpi.failedSyncCount} sync gagal</span>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <div className="grid-main-side">
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">Tren Pendapatan vs Pengeluaran (6 Bulan)</h2>
+              <p className="card-desc">Perbandingan arus kas masuk tagihan internet dan biaya operasional</p>
+            </div>
+            <Link href="/reports" className="btn btn-secondary btn-sm">
+              Laporan Lengkap
+            </Link>
+          </div>
+          <div className="card-body">
+            <TrendChart data={data!.monthlyTrend} />
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">Kesehatan Router MikroTik</h2>
+              <p className="card-desc">Status koneksi RouterOS v7 per area POP</p>
+            </div>
+            <Link href="/mikrotik" className="btn btn-secondary btn-sm">
+              Kelola
+            </Link>
+          </div>
+          <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {data!.routers.map((r) => (
+              <div
+                key={r.id}
+                style={{
+                  padding: 13,
+                  borderRadius: 10,
+                  border: '1px solid var(--border-subtle)',
+                  background: 'var(--bg-canvas)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <RouterIcon size={14} color="var(--brand)" />
+                    <span>{r.name}</span>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                    {r.areaPop} • {r.rosVersion}
+                  </div>
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <span className={`badge ${r.status === 'ONLINE' ? 'badge-success' : 'badge-danger'}`}>
+                    {r.status}
+                  </span>
+                  <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 4 }}>
+                    {r.onlineCount} / {r.totalCustomers} online
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h2 className="card-title">Pembayaran Terbaru</h2>
+            <p className="card-desc">Transaksi kasir manual dan Payment Gateway terkini</p>
+          </div>
+          <Link href="/billing" className="btn btn-secondary btn-sm">
+            Lihat Semua Tagihan
+          </Link>
+        </div>
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Waktu Bayar</th>
+                <th>No. Pembayaran</th>
+                <th>Pelanggan</th>
+                <th>Invoice</th>
+                <th>Metode</th>
+                <th style={{ textAlign: 'right' }}>Nominal</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data!.recentPayments.map((p) => (
+                <tr key={p.id}>
+                  <td>{formatDateTime(p.paidAt)}</td>
+                  <td className="mono">{p.paymentNo}</td>
+                  <td>
+                    <div style={{ fontWeight: 600 }}>{p.invoice.customer.fullName}</div>
+                    <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                      {p.invoice.customer.customerCode}
+                    </div>
+                  </td>
+                  <td className="mono">{p.invoice.invoiceNo}</td>
+                  <td>
+                    <span className="badge badge-neutral">{METHOD_LABELS[p.method] || p.method}</span>
+                  </td>
+                  <td className="mono" style={{ textAlign: 'right', fontWeight: 700, color: 'var(--success)' }}>
+                    {formatRupiah(p.amount)}
+                  </td>
+                </tr>
+              ))}
+              {data!.recentPayments.length === 0 && (
+                <tr>
+                  <td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 24 }}>
+                    Belum ada transaksi pembayaran tercatat.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
