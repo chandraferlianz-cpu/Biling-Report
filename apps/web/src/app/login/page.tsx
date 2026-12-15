@@ -7,8 +7,8 @@ import { apiFetch, AuthUser, setAuthSession } from '@/lib/api';
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState('owner@nusantarafiber.id');
-  const [password, setPassword] = useState('admin123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -66,7 +66,10 @@ export default function LoginPage() {
               />
               <input
                 id="login-email"
+                name="email"
                 type="email"
+                autoComplete="email"
+                placeholder="email@glinknetwork.my.id"
                 className="input"
                 style={{ width: '100%', paddingLeft: 34 }}
                 value={email}
@@ -91,7 +94,10 @@ export default function LoginPage() {
               />
               <input
                 id="login-password"
+                name="password"
                 type="password"
+                autoComplete="current-password"
+                placeholder="Masukkan password"
                 className="input"
                 style={{ width: '100%', paddingLeft: 34 }}
                 value={password}
@@ -104,48 +110,13 @@ export default function LoginPage() {
           <button
             type="submit"
             className="btn btn-primary"
-            style={{ width: '100%', height: 40, marginTop: 4 }}
+            style={{ width: '100%', height: 42, marginTop: 4 }}
             disabled={loading}
             id="btn-login-submit"
           >
             {loading ? 'Memeriksa kredensial...' : 'Masuk ke Panel Billing'}
           </button>
         </form>
-
-        <div
-          style={{
-            marginTop: 20,
-            padding: 12,
-            borderRadius: 10,
-            background: 'var(--bg-subtle)',
-            fontSize: 12,
-            color: 'var(--text-secondary)',
-          }}
-        >
-          <div style={{ fontWeight: 700, marginBottom: 6 }}>Akun Demo Siap Pakai:</div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => {
-                setEmail('owner@nusantarafiber.id');
-                setPassword('admin123');
-              }}
-            >
-              Isi Akun Owner
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => {
-                setEmail('kasir@nusantarafiber.id');
-                setPassword('kasir123');
-              }}
-            >
-              Isi Akun Kasir
-            </button>
-          </div>
-        </div>
       </div>
     </main>
   );
