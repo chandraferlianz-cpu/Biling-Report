@@ -94,8 +94,8 @@ export default function CustomersPage() {
     packageId: '',
     pppoeUsername: '',
     pppoePassword: '',
-    billingDay: 10,
-    graceDays: 3,
+    billingDay: 20,
+    graceDays: 0,
     syncToMikrotik: true,
   });
 
@@ -109,8 +109,8 @@ export default function CustomersPage() {
     packageId: '',
     pppoeUsername: '',
     pppoePassword: '',
-    billingDay: 10,
-    graceDays: 3,
+    billingDay: 20,
+    graceDays: 0,
     status: 'ACTIVE' as CustomerItem['status'],
     syncToMikrotik: true,
   });
@@ -497,7 +497,7 @@ export default function CustomersPage() {
                       </div>
                     </td>
                     <td>
-                      <div>Tgl {c.billingDay} (+{c.graceDays}h)</div>
+                      <div>{c.graceDays > 0 ? `Tgl ${c.billingDay} (+${c.graceDays}h)` : `Isolir Tgl ${c.billingDay}`}</div>
                       {c._count.invoices > 0 && (
                         <span className="badge badge-danger">{c._count.invoices} tagihan belum lunas</span>
                       )}

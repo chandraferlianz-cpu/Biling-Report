@@ -39,6 +39,7 @@ const envSchema = z.object({
   WAHA_API_KEY: z.string().default(''),
   WAHA_SESSION: z.string().default('default'),
   ENABLE_CRON: z.string().default('true'),
+  AUTO_ISOLIR_START_DATE: z.string().default('2027-01-01'),
   MIKROTIK_ALLOW_SELF_SIGNED_TLS: z.string().default('true'),
 });
 

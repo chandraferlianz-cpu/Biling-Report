@@ -77,7 +77,8 @@ export async function generateMonthlyInvoices(options?: {
 
     const dueDay = Math.min(Math.max(1, customer.billingDay), daysInMonth);
     const issueDate = new Date(year, month - 1, 1);
-    const dueDate = new Date(year, month - 1, dueDay, 23, 59, 59);
+    // Jatuh tempo tepat awal tanggal dueDay (00:00:00) agar cron jam 00:15 tanggal 20 langsung mengeksekusi isolir tgl 20
+    const dueDate = new Date(year, month - 1, dueDay, 0, 0, 0);
 
     const periodCode = `${year}${String(month).padStart(2, '0')}`;
     const seq = `${Date.now().toString().slice(-4)}${Math.floor(10 + Math.random() * 89)}`;
@@ -132,6 +133,19 @@ export async function generateMonthlyInvoices(options?: {
 
 export async function runAutoIsolirJob() {
   const now = new Date();
+  const startDate = new Date(`${env.AUTO_ISOLIR_START_DATE}T00:00:00`);
+
+  // Jangan jalankan auto-isolir sebelum tanggal mulai aktif (default: 1 Januari 2027)
+  if (!Number.isNaN(startDate.getTime()) && now < startDate) {
+    return {
+      checkedCount: 0,
+      isolatedCount: 0,
+      isolated: [],
+      skippedBeforeStartDate: true,
+      startDate: env.AUTO_ISOLIR_START_DATE,
+      message: `Auto-isolir belum aktif — dijadwalkan mulai berjalan ${formatIndonesianDate(startDate)} (isolir setiap tanggal 20).`,
+    };
+  }
 
   // 1. Tandai invoice UNPAID yang lewat jatuh tempo menjadi OVERDUE
   await prisma.invoice.updateMany({
@@ -142,14 +156,14 @@ export async function runAutoIsolirJob() {
     data: { status: 'OVERDUE' },
   });
 
-  // 2. Cari pelanggan ACTIVE yang punya invoice OVERDUE melewati graceDays
+  // 2. Cari pelanggan ACTIVE yang punya invoice OVERDUE melewati graceDays (kecuali paket Rp 0 / GRATIS / ADMIN)
   const overdueInvoices = await prisma.invoice.findMany({
     where: {
       status: 'OVERDUE',
       customer: { status: 'ACTIVE' },
     },
     include: {
-      customer: true,
+      customer: { include: { package: true } },
     },
     orderBy: { dueDate: 'asc' },
   });
@@ -159,8 +173,10 @@ export async function runAutoIsolirJob() {
 
   for (const inv of overdueInvoices) {
     if (processedCustomerIds.has(inv.customerId)) continue;
+    if (Number(inv.customer.package.price) <= 0) continue;
+
     const graceLimit = new Date(inv.dueDate.getTime() + inv.customer.graceDays * 86400 * 1000);
-    if (now <= graceLimit) continue;
+    if (now < graceLimit) continue;
 
     processedCustomerIds.add(inv.customerId);
     const syncResult = await isolateCustomerOnMikrotik(inv.customerId);
@@ -487,7 +503,7 @@ export async function settleMultiMonthPayment(params: {
       const daysInMonth = new Date(periodYear, periodMonth, 0).getDate();
       const dueDay = Math.min(Math.max(1, customer.billingDay), daysInMonth);
       const issueDate = new Date(periodYear, periodMonth - 1, 1);
-      const dueDate = new Date(periodYear, periodMonth - 1, dueDay, 23, 59, 59);
+      const dueDate = new Date(periodYear, periodMonth - 1, dueDay, 0, 0, 0);
       const periodCode = `${periodYear}${String(periodMonth).padStart(2, '0')}`;
       const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
       const invoiceNo = `INV-${periodCode}-${customer.customerCode.replace('CUST-', '')}-${suffix}`;

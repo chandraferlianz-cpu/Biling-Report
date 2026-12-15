@@ -310,13 +310,20 @@ export default function BillingPage() {
     setBusy('isolir');
     setBanner(null);
     try {
-      const res = await apiFetch<{ checkedCount: number; isolatedCount: number }>(
+      const res = await apiFetch<{
+        checkedCount: number;
+        isolatedCount: number;
+        skippedBeforeStartDate?: boolean;
+        message?: string;
+      }>(
         '/invoices/run-auto-isolir',
         { method: 'POST' },
       );
       setBanner({
         type: 'success',
-        text: `Auto-Isolir selesai: ${res.checkedCount} invoice overdue diperiksa, ${res.isolatedCount} pelanggan baru diisolir ke MikroTik & dikirim WA.`,
+        text: res.skippedBeforeStartDate && res.message
+          ? res.message
+          : `Auto-Isolir selesai: ${res.checkedCount} invoice overdue diperiksa, ${res.isolatedCount} pelanggan baru diisolir ke MikroTik & dikirim WA.`,
       });
       await loadData();
     } catch (err) {

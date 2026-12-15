@@ -22,8 +22,8 @@ const createCustomerSchema = z.object({
   packageId: z.string().uuid(),
   pppoeUsername: z.string().trim().min(1),
   pppoePassword: z.string().min(1),
-  billingDay: z.coerce.number().int().min(1).max(28).default(10),
-  graceDays: z.coerce.number().int().min(0).max(30).default(3),
+  billingDay: z.coerce.number().int().min(1).max(28).default(20),
+  graceDays: z.coerce.number().int().min(0).max(30).default(0),
   syncToMikrotik: z.boolean().default(true),
 });
 
