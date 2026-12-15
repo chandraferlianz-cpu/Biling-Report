@@ -18,6 +18,11 @@ export function parsePriceFromPackageName(text: string | null | undefined): numb
     .trim();
   if (!s) return null;
 
+  // 0. Paket Gratis / Internal Admin -> Rp 0
+  if (/^(?:paket\s*)?(?:gratis|free|admin|internal|komplimen)(?:\b|$)/i.test(s)) {
+    return 0;
+  }
+
   // 1. Pola Juta (1JT, 1.5JT, 1,5 Juta)
   const jtMatch = /(?:^|[^0-9])(\d+(?:[.,]\d+)?)\s*(?:jt|juta)(?![a-z0-9/])/i.exec(s);
   if (jtMatch) {
@@ -67,8 +72,8 @@ export async function syncPackagePricesFromNames(options?: {
 
   for (const pkg of packages) {
     const detected =
-      parsePriceFromPackageName(pkg.name) ??
       parsePriceFromPackageName(pkg.mikrotikProfile) ??
+      parsePriceFromPackageName(pkg.name) ??
       parsePriceFromPackageName(pkg.code);
 
     const oldPrice = Number(pkg.price);
@@ -92,6 +97,7 @@ export async function syncPackagePricesFromNames(options?: {
 
   // Sesuaikan juga invoice UNPAID / OVERDUE (yang belum ada pembayaran masuk) agar nominalnya tepat sesuai harga paket penuh
   let updatedInvoicesCount = 0;
+  let voidedFreeInvoicesCount = 0;
   if (updateUnpaidInvoices) {
     const unpaidInvoices = await prisma.invoice.findMany({
       where: {
@@ -108,6 +114,23 @@ export async function syncPackagePricesFromNames(options?: {
     for (const inv of unpaidInvoices) {
       const pkg = inv.customer.package;
       const subtotal = Number(pkg.price);
+
+      // Jika pelanggan sekarang memakai paket GRATIS / ADMIN (Rp 0), batalkan (VOID) tagihan belum lunas agar tidak terisolir
+      if (subtotal <= 0) {
+        await prisma.invoice.update({
+          where: { id: inv.id },
+          data: {
+            subtotal: 0,
+            taxAmount: 0,
+            totalAmount: 0,
+            status: 'VOID',
+            notes: `Dibatalkan otomatis — paket ${pkg.name} (Rp 0)`,
+          },
+        });
+        voidedFreeInvoicesCount += 1;
+        continue;
+      }
+
       const taxAmount = Math.round((subtotal * Number(pkg.taxPercent)) / 100);
       const discount = Number(inv.discount);
       const totalAmount = Math.max(0, subtotal + taxAmount - discount);
@@ -137,5 +160,6 @@ export async function syncPackagePricesFromNames(options?: {
     updatedPackages,
     unchangedPackages,
     updatedInvoicesCount,
+    voidedFreeInvoicesCount,
   };
 }

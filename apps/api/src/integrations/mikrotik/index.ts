@@ -289,7 +289,13 @@ export async function pullSyncSecretsFromMikrotik(
   const pkgByProfile = new Map(allPackages.map((p) => [p.mikrotikProfile.toLowerCase(), p]));
 
   const adapter = createMikrotikAdapter(router);
-  const secrets = await adapter.listSecrets();
+  const [secrets, routerProfiles] = await Promise.all([
+    adapter.listSecrets(),
+    adapter.listProfiles().catch(() => []),
+  ]);
+  const routerProfileByName = new Map(
+    routerProfiles.map((p) => [p.name.toLowerCase(), p]),
+  );
 
   let nextSeq = await getNextCustomerSequence();
   let imported = 0;
@@ -327,10 +333,12 @@ export async function pullSyncSecretsFromMikrotik(
 
     // Jika sedang isolir & comment memuat [orig:PROFILE], gunakan paket aslinya
     let effectiveProfile = profLower;
+    let effectiveProfileDisplay = secret.profile.trim();
     if (isIsolated && secret.comment) {
       const origMatch = /\[orig:([^\]]+)\]/i.exec(secret.comment);
       if (origMatch && origMatch[1]) {
-        effectiveProfile = origMatch[1].trim().toLowerCase();
+        effectiveProfileDisplay = origMatch[1].trim();
+        effectiveProfile = effectiveProfileDisplay.toLowerCase();
       }
     }
 
@@ -340,20 +348,33 @@ export async function pullSyncSecretsFromMikrotik(
       ? pkgByProfile.get(effectiveProfile)
       : undefined;
 
-    // Jika profile MikroTik mengandung nominal harga (mis. "150K", "Paket 200K") dan belum ada di tabel packages, buat otomatis
+    // Jika profile MikroTik mengandung nominal harga (100K, 125K, 150K, 200K, 220K, 250K, 500K) atau GRATIS/ADMIN dan belum ada di tabel packages, buat otomatis
     if (!matchedPkg && !isStillIsolirProfile && effectiveProfile) {
-      const parsedPrice = parsePriceFromPackageName(secret.profile) ?? parsePriceFromPackageName(effectiveProfile);
+      const parsedPrice = parsePriceFromPackageName(effectiveProfileDisplay);
       if (parsedPrice !== null) {
-        const rawCode = effectiveProfile.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || `PKG-${parsedPrice}`;
+        const rawCode =
+          effectiveProfileDisplay
+            .toUpperCase()
+            .replace(/[^A-Z0-9]+/g, '-')
+            .replace(/^-|-$/g, '')
+            .slice(0, 24) || `PKG-${parsedPrice}`;
         const existingByCode = await prisma.package.findUnique({ where: { code: rawCode } });
+        const mtProf = routerProfileByName.get(effectiveProfile);
+        const bwLabel = mtProf?.rateLimit
+          ? mtProf.rateLimit.split(' ')[0]
+          : effectiveProfileDisplay;
+        const friendlyName = /^paket\s/i.test(effectiveProfileDisplay)
+          ? effectiveProfileDisplay
+          : `Paket ${effectiveProfileDisplay.toUpperCase()}`;
+
         const createdPkg =
           existingByCode ??
           (await prisma.package.create({
             data: {
               code: rawCode,
-              name: secret.profile.trim() || rawCode,
-              bandwidthLabel: secret.profile.trim() || rawCode,
-              mikrotikProfile: secret.profile.trim() || effectiveProfile,
+              name: friendlyName,
+              bandwidthLabel: bwLabel,
+              mikrotikProfile: mtProf?.name || effectiveProfileDisplay,
               price: parsedPrice,
               taxPercent: 0,
               description: `Auto-created dari profile MikroTik (${router.name})`,

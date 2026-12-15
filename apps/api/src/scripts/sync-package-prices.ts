@@ -27,6 +27,9 @@ async function main() {
   }
 
   console.log(`\n🧾 Tagihan UNPAID/OVERDUE disesuaikan ke harga paket penuh: ${res.updatedInvoicesCount} invoice`);
+  if (res.voidedFreeInvoicesCount > 0) {
+    console.log(`🆓 Tagihan paket GRATIS/ADMIN dibatalkan (VOID): ${res.voidedFreeInvoicesCount} invoice`);
+  }
 }
 
 main()

@@ -55,6 +55,10 @@ export async function generateMonthlyInvoices(options?: {
     }
 
     const basePrice = Number(customer.package.price);
+    if (basePrice <= 0) {
+      skipped += 1;
+      continue;
+    }
     let subtotal = basePrice;
 
     // Hitung prorata jika pelanggan dipasang di bulan & tahun yang sama
