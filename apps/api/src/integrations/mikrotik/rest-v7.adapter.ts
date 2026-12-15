@@ -2,11 +2,13 @@ import http from 'http';
 import https from 'https';
 import { env } from '../../config/env';
 import {
+  InterfaceTrafficSnapshot,
   MikrotikAdapter,
   PppActiveSession,
   PppProfile,
   PppSecret,
   RouterConnectionConfig,
+  RouterInterface,
   RouterSystemResource,
 } from './types';
 
@@ -275,5 +277,52 @@ export class RouterOsV7RestAdapter implements MikrotikAdapter {
       }
       throw err;
     }
+  }
+
+  async listInterfaces(): Promise<RouterInterface[]> {
+    const items = await this.request<RawRouterOsObject[]>('GET', '/interface');
+    return (items || [])
+      .filter((item) => {
+        const isDynamic = item.dynamic === true || item.dynamic === 'true';
+        const type = String(item.type ?? '').toLowerCase();
+        if (isDynamic) return false;
+        if (type === 'pppoe-in' || type === 'l2tp-in' || type === 'sstp-in' || type === 'ovpn-in') {
+          return false;
+        }
+        return Boolean(item.name);
+      })
+      .map((item) => ({
+        id: String(item['.id'] ?? ''),
+        name: String(item.name ?? ''),
+        type: String(item.type ?? 'ether'),
+        running: item.running === true || item.running === 'true',
+        disabled: item.disabled === true || item.disabled === 'true',
+        comment: item.comment ? String(item.comment) : undefined,
+      }));
+  }
+
+  async monitorInterfaceTraffic(interfaceName: string): Promise<InterfaceTrafficSnapshot> {
+    const raw = await this.request<RawRouterOsObject[] | RawRouterOsObject>(
+      'POST',
+      '/interface/monitor-traffic',
+      {
+        interface: interfaceName,
+        once: '',
+      },
+    );
+    const item = Array.isArray(raw) ? raw[0] : raw;
+    const rxBps = Math.max(0, Math.round(Number(item?.['rx-bits-per-second'] ?? 0) || 0));
+    const txBps = Math.max(0, Math.round(Number(item?.['tx-bits-per-second'] ?? 0) || 0));
+    const rxPacketsPerSec = Math.max(0, Math.round(Number(item?.['rx-packets-per-second'] ?? 0) || 0));
+    const txPacketsPerSec = Math.max(0, Math.round(Number(item?.['tx-packets-per-second'] ?? 0) || 0));
+    return {
+      interfaceName,
+      rxBps,
+      txBps,
+      totalBps: rxBps + txBps,
+      rxPacketsPerSec,
+      txPacketsPerSec,
+      sampledAt: new Date().toISOString(),
+    };
   }
 }

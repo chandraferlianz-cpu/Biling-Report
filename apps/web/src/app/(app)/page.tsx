@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, formatDateTime, formatRupiah, METHOD_LABELS, MONTH_NAMES } from '@/lib/api';
 import { TrendChart, TrendPoint } from '@/components/TrendChart';
+import { BandwidthTrendCard } from '@/components/BandwidthTrendCard';
 
 interface DashboardData {
   period: { month: number; year: number };
@@ -160,6 +161,8 @@ export default function DashboardPage() {
           </div>
         </div>
       </section>
+
+      <BandwidthTrendCard />
 
       <div className="grid-main-side">
         <div className="card">

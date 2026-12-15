@@ -1,10 +1,12 @@
 import { prisma } from '../../lib/prisma';
 import {
+  InterfaceTrafficSnapshot,
   MikrotikAdapter,
   PppActiveSession,
   PppProfile,
   PppSecret,
   RouterConnectionConfig,
+  RouterInterface,
   RouterSystemResource,
 } from './types';
 
@@ -211,5 +213,54 @@ export class MikrotikSimulatorAdapter implements MikrotikAdapter {
     const store = await this.ensureHydrated();
     const existed = store.delete(input.name);
     return { deleted: existed, kickedCount: existed ? 1 : 0 };
+  }
+
+  async listInterfaces(): Promise<RouterInterface[]> {
+    return [
+      {
+        id: '*IF1',
+        name: 'vlan-501-metro',
+        type: 'vlan',
+        running: true,
+        disabled: false,
+        comment: 'Vlan 501 Metro Data Sharing',
+      },
+      {
+        id: '*IF2',
+        name: 'sfp-sfpplus1-uplink',
+        type: 'ether',
+        running: true,
+        disabled: false,
+        comment: 'Uplink Metro',
+      },
+      {
+        id: '*IF3',
+        name: 'bridge-pppoe',
+        type: 'bridge',
+        running: true,
+        disabled: false,
+        comment: 'Distribusi PPPoE',
+      },
+    ];
+  }
+
+  async monitorInterfaceTraffic(interfaceName: string): Promise<InterfaceTrafficSnapshot> {
+    const nowSec = Date.now() / 1000;
+    const waveA = Math.sin(nowSec / 45) * 28;
+    const waveB = Math.cos(nowSec / 17) * 14;
+    const jitter = (Math.random() - 0.5) * 10;
+    const rxMbps = Math.max(12, 95 + waveA + waveB + jitter);
+    const txMbps = Math.max(5, 38 + Math.sin(nowSec / 35) * 15 + (Math.random() - 0.5) * 6);
+    const rxBps = Math.round(rxMbps * 1_000_000);
+    const txBps = Math.round(txMbps * 1_000_000);
+    return {
+      interfaceName,
+      rxBps,
+      txBps,
+      totalBps: rxBps + txBps,
+      rxPacketsPerSec: Math.round(rxMbps * 110),
+      txPacketsPerSec: Math.round(txMbps * 95),
+      sampledAt: new Date().toISOString(),
+    };
   }
 }

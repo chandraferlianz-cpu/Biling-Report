@@ -49,6 +49,25 @@ export interface PppActiveSession {
   encoding?: string;
 }
 
+export interface RouterInterface {
+  id: string;
+  name: string;
+  type: string;
+  running: boolean;
+  disabled: boolean;
+  comment?: string;
+}
+
+export interface InterfaceTrafficSnapshot {
+  interfaceName: string;
+  rxBps: number;
+  txBps: number;
+  totalBps: number;
+  rxPacketsPerSec?: number;
+  txPacketsPerSec?: number;
+  sampledAt: string;
+}
+
 export interface MikrotikAdapter {
   testConnection(): Promise<RouterSystemResource>;
   listProfiles(): Promise<PppProfile[]>;
@@ -73,4 +92,6 @@ export interface MikrotikAdapter {
     secretId?: string | null;
     name: string;
   }): Promise<{ deleted: boolean; kickedCount: number }>;
+  listInterfaces(): Promise<RouterInterface[]>;
+  monitorInterfaceTraffic(interfaceName: string): Promise<InterfaceTrafficSnapshot>;
 }

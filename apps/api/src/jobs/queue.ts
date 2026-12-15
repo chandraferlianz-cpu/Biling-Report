@@ -3,6 +3,7 @@ import { Queue, Worker } from 'bullmq';
 import IORedis from 'ioredis';
 import { env } from '../config/env';
 import { generateMonthlyInvoices, runAutoIsolirJob, sendDueDateReminders } from './billing-engine';
+import { startBandwidthSampler } from './bandwidth-monitor';
 import { isolateCustomerOnMikrotik, syncCustomerToMikrotik, unisolateCustomerOnMikrotik } from '../integrations/mikrotik';
 
 let mikrotikQueue: Queue | null = null;
@@ -88,6 +89,9 @@ export function initBackgroundWorkers() {
       }
     });
   }
+
+  // 3. Sampling otomatis trafik bandwidth interface MikroTik (default: VLAN 501 Metro) tiap 30 detik
+  startBandwidthSampler();
 }
 
 export async function enqueueMikrotikRetry(customerId: string, action: 'SYNC' | 'ISOLATE' | 'UNISOLATE') {

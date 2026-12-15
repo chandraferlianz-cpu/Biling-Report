@@ -122,8 +122,9 @@ model Router {
   createdAt         DateTime       @default(now()) @map("created_at")
   updatedAt         DateTime       @updatedAt @map("updated_at")
 
-  customers Customer[]
-  syncLogs  MikrotikSyncLog[]
+  customers        Customer[]
+  syncLogs         MikrotikSyncLog[]
+  bandwidthSamples BandwidthSample[]
 
   @@map("routers")
 }
@@ -283,4 +284,20 @@ model NotificationLog {
 
   @@index([createdAt])
   @@map("notification_logs")
+}
+
+model BandwidthSample {
+  id            String   @id @default(uuid())
+  routerId      String   @map("router_id")
+  interfaceName String   @map("interface_name")
+  rxBps         BigInt   @map("rx_bps")
+  txBps         BigInt   @map("tx_bps")
+  totalBps      BigInt   @map("total_bps")
+  sampledAt     DateTime @default(now()) @map("sampled_at")
+
+  router Router @relation(fields: [routerId], references: [id], onDelete: Cascade)
+
+  @@index([routerId, interfaceName, sampledAt])
+  @@index([sampledAt])
+  @@map("bandwidth_samples")
 }

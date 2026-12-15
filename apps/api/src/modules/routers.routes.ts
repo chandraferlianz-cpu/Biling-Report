@@ -10,6 +10,11 @@ import {
   pullSyncSecretsFromMikrotik,
   testRouterConnection,
 } from '../integrations/mikrotik';
+import {
+  BandwidthRange,
+  getBandwidthTrend,
+  listAllRouterInterfaces,
+} from '../jobs/bandwidth-monitor';
 
 const router = Router();
 router.use(requireAuth);
@@ -143,6 +148,39 @@ router.get('/live-sessions', async (req, res, next) => {
     };
 
     res.json(payload);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Daftar interface non-dinamis di semua router MikroTik (otomatis mendeteksi VLAN 501 Metro)
+router.get('/bandwidth-interfaces', async (req, res, next) => {
+  try {
+    const forceFresh = req.query.fresh === '1' || req.query.fresh === 'true';
+    const data = await listAllRouterInterfaces(forceFresh);
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Tren trafik bandwidth (Total, Download RX, Upload TX) dari interface MikroTik
+router.get('/bandwidth-trend', async (req, res, next) => {
+  try {
+    const routerId = typeof req.query.routerId === 'string' && req.query.routerId.trim()
+      ? req.query.routerId.trim()
+      : undefined;
+    const interfaceName = typeof req.query.interfaceName === 'string' && req.query.interfaceName.trim()
+      ? req.query.interfaceName.trim()
+      : undefined;
+    const rawRange = typeof req.query.range === 'string' ? req.query.range.trim() : 'live';
+    const allowedRanges: BandwidthRange[] = ['live', '1h', '6h', '24h', '7d'];
+    const range: BandwidthRange = allowedRanges.includes(rawRange as BandwidthRange)
+      ? (rawRange as BandwidthRange)
+      : 'live';
+
+    const data = await getBandwidthTrend({ routerId, interfaceName, range });
+    res.json(data);
   } catch (err) {
     next(err);
   }
