@@ -294,6 +294,7 @@ export async function pullSyncSecretsFromMikrotik(
   let imported = 0;
   let updated = 0;
   let unchanged = 0;
+  let skippedVpn = 0;
   let markedTerminated = 0;
   const importedUsernames: string[] = [];
   const updatedUsernames: string[] = [];
@@ -302,14 +303,47 @@ export async function pullSyncSecretsFromMikrotik(
 
   for (const secret of secrets) {
     if (!secret.name) continue;
+
+    // Lewati akun VPN infrastruktur (L2TP/SSTP/OVPN/PPTP) agar tidak ikut ter-import / terisolir
+    const svc = (secret.service || 'any').toLowerCase();
+    const profLower = (secret.profile || '').toLowerCase();
+    if (
+      (svc !== 'pppoe' && svc !== 'any') ||
+      profLower.includes('l2tp') ||
+      profLower.includes('sstp') ||
+      profLower.includes('ovpn') ||
+      profLower.includes('pptp')
+    ) {
+      skippedVpn += 1;
+      continue;
+    }
+
     seenUsernames.add(secret.name);
 
-    const isIsolirProfile =
-      secret.profile.toLowerCase() === router.isolirProfile.toLowerCase();
-    const targetStatus = secret.disabled || isIsolirProfile ? 'ISOLATED' : 'ACTIVE';
-    const matchedPkg = !isIsolirProfile
-      ? pkgByProfile.get(secret.profile.toLowerCase())
+    const isIsolated =
+      secret.disabled || profLower === router.isolirProfile.toLowerCase();
+    const targetStatus = isIsolated ? 'ISOLATED' : 'ACTIVE';
+
+    // Jika sedang isolir & comment memuat [orig:PROFILE], gunakan paket aslinya
+    let effectiveProfile = profLower;
+    if (isIsolated && secret.comment) {
+      const origMatch = /\[orig:([^\]]+)\]/i.exec(secret.comment);
+      if (origMatch && origMatch[1]) {
+        effectiveProfile = origMatch[1].trim().toLowerCase();
+      }
+    }
+
+    const isStillIsolirProfile =
+      effectiveProfile === router.isolirProfile.toLowerCase();
+    const matchedPkg = !isStillIsolirProfile
+      ? pkgByProfile.get(effectiveProfile)
       : undefined;
+
+    const rawComment = (secret.comment || '').trim();
+    const cleanArea =
+      rawComment && !/^\*+$/.test(rawComment) && !/^\[orig:/i.test(rawComment)
+        ? `${rawComment} (${router.areaPop})`
+        : `POP ${router.areaPop}`;
 
     const exists = await prisma.customer.findUnique({
       where: {
@@ -345,13 +379,6 @@ export async function pullSyncSecretsFromMikrotik(
       if (exists.status !== targetStatus) {
         patch.status = targetStatus;
       }
-      if (
-        secret.comment &&
-        secret.comment.trim() &&
-        exists.fullName === exists.pppoeUsername
-      ) {
-        patch.fullName = secret.comment.trim();
-      }
 
       if (Object.keys(patch).length > 0) {
         await prisma.customer.update({
@@ -372,9 +399,9 @@ export async function pullSyncSecretsFromMikrotik(
     await prisma.customer.create({
       data: {
         customerCode,
-        fullName: secret.comment?.trim() || secret.name,
+        fullName: secret.name,
         phoneWa: '081200000000',
-        address: `Imported dari ${router.name} (${router.areaPop})`,
+        address: cleanArea,
         routerId: router.id,
         packageId: (matchedPkg ?? fallbackPkg).id,
         pppoeUsername: secret.name,
@@ -422,6 +449,7 @@ export async function pullSyncSecretsFromMikrotik(
     updated,
     unchanged,
     skipped: unchanged,
+    skippedVpn,
     markedTerminated,
     importedUsernames,
     updatedUsernames,
@@ -437,6 +465,7 @@ export async function pullSyncSecretsFromMikrotik(
       imported,
       updated,
       unchanged,
+      skippedVpn,
       markedTerminated,
     },
   });

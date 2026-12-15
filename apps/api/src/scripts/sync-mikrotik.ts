@@ -14,6 +14,7 @@ async function main() {
     } else if (r.ok && 'totalFound' in r) {
       console.log(`✅ [${r.routerName}]`);
       console.log(`   Total di MikroTik  : ${r.totalFound}`);
+      console.log(`   VPN dilewati (aman): ${r.skippedVpn}`);
       console.log(`   Baru di-import     : ${r.imported}`);
       console.log(`   Diperbarui (update): ${r.updated}`);
       console.log(`   Tidak berubah      : ${r.unchanged}`);
