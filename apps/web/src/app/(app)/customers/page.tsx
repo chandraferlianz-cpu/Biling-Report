@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Plus, RefreshCw, ShieldAlert, ShieldCheck, Search, Package as PackageIcon } from 'lucide-react';
 import { apiFetch, formatRupiah } from '@/lib/api';
 import { Modal } from '@/components/Modal';
+import { Pagination } from '@/components/Pagination';
 
 interface RouterItem {
   id: string;
@@ -47,6 +48,8 @@ export default function CustomersPage() {
   const [packages, setPackages] = useState<PackageItem[]>([]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [custPage, setCustPage] = useState(1);
+  const [custPageSize, setCustPageSize] = useState(20);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
 
@@ -91,6 +94,7 @@ export default function CustomersPage() {
         apiFetch<PackageItem[]>('/packages'),
       ]);
       setCustomers(custs);
+      setCustPage(1);
       setRouters(rts);
       setPackages(pkgs);
       if (!form.routerId && rts[0]) {
@@ -305,7 +309,9 @@ export default function CustomersPage() {
                 </tr>
               </thead>
               <tbody>
-                {customers.map((c) => (
+                {customers
+                  .slice((custPage - 1) * custPageSize, custPage * custPageSize)
+                  .map((c) => (
                   <tr key={c.id}>
                     <td>
                       <div style={{ fontWeight: 700 }}>{c.fullName}</div>
@@ -394,6 +400,14 @@ export default function CustomersPage() {
               </tbody>
             </table>
           </div>
+          <Pagination
+            totalItems={customers.length}
+            currentPage={custPage}
+            pageSize={custPageSize}
+            onPageChange={setCustPage}
+            onPageSizeChange={setCustPageSize}
+            itemLabel="pelanggan"
+          />
         </div>
       ) : (
         <div className="card">

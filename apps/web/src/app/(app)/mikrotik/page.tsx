@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, formatDateTime } from '@/lib/api';
 import { Modal } from '@/components/Modal';
+import { Pagination } from '@/components/Pagination';
 
 interface RouterItem {
   id: string;
@@ -62,6 +63,10 @@ export default function MikrotikPage() {
   const [selectedRouterId, setSelectedRouterId] = useState('');
   const [activeSessions, setActiveSessions] = useState<ActiveSession[]>([]);
   const [syncLogs, setSyncLogs] = useState<SyncLogItem[]>([]);
+  const [activePage, setActivePage] = useState(1);
+  const [activePageSize, setActivePageSize] = useState(20);
+  const [logPage, setLogPage] = useState(1);
+  const [logPageSize, setLogPageSize] = useState(20);
   const [busy, setBusy] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
   const [openAdd, setOpenAdd] = useState(false);
@@ -98,6 +103,7 @@ export default function MikrotikPage() {
     try {
       const sessions = await apiFetch<ActiveSession[]>(`/routers/${routerId}/active`);
       setActiveSessions(sessions);
+      setActivePage(1);
     } catch (err) {
       setBanner({ type: 'danger', text: err instanceof Error ? err.message : 'Gagal menarik sesi aktif' });
     } finally {
@@ -423,7 +429,9 @@ export default function MikrotikPage() {
                 </tr>
               </thead>
               <tbody>
-                {activeSessions.map((s) => {
+                {activeSessions
+                  .slice((activePage - 1) * activePageSize, activePage * activePageSize)
+                  .map((s) => {
                   const isIsolirPool = s.address.startsWith('10.99.');
                   return (
                     <tr key={s.id}>
@@ -460,6 +468,14 @@ export default function MikrotikPage() {
               </tbody>
             </table>
           </div>
+          <Pagination
+            totalItems={activeSessions.length}
+            currentPage={activePage}
+            pageSize={activePageSize}
+            onPageChange={setActivePage}
+            onPageSizeChange={setActivePageSize}
+            itemLabel="sesi online"
+          />
         </div>
       )}
 
@@ -479,7 +495,9 @@ export default function MikrotikPage() {
                 </tr>
               </thead>
               <tbody>
-                {syncLogs.map((log) => (
+                {syncLogs
+                  .slice((logPage - 1) * logPageSize, logPage * logPageSize)
+                  .map((log) => (
                   <tr key={log.id}>
                     <td>{formatDateTime(log.createdAt)}</td>
                     <td>{log.router.name}</td>
@@ -528,6 +546,14 @@ export default function MikrotikPage() {
               </tbody>
             </table>
           </div>
+          <Pagination
+            totalItems={syncLogs.length}
+            currentPage={logPage}
+            pageSize={logPageSize}
+            onPageChange={setLogPage}
+            onPageSizeChange={setLogPageSize}
+            itemLabel="log sinkronisasi"
+          />
         </div>
       )}
 

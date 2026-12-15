@@ -11,6 +11,7 @@ import {
   METHOD_LABELS,
   MONTH_NAMES,
 } from '@/lib/api';
+import { Pagination } from '@/components/Pagination';
 
 interface RevenueReport {
   summary: { totalRevenue: number; transactionCount: number };
@@ -100,6 +101,10 @@ export default function ReportsPage() {
   const [cashier, setCashier] = useState<CashierReport | null>(null);
   const [arrears, setArrears] = useState<ArrearsReport | null>(null);
   const [pnl, setPnl] = useState<ProfitLossReport | null>(null);
+  const [revPage, setRevPage] = useState(1);
+  const [revPageSize, setRevPageSize] = useState(20);
+  const [arrPage, setArrPage] = useState(1);
+  const [arrPageSize, setArrPageSize] = useState(20);
   const [banner, setBanner] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
 
   async function loadReports() {
@@ -114,6 +119,8 @@ export default function ReportsPage() {
     setCashier(cash);
     setArrears(arr);
     setPnl(pl);
+    setRevPage(1);
+    setArrPage(1);
   }
 
   useEffect(() => {
@@ -286,7 +293,9 @@ export default function ReportsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {revenue.transactions.map((t) => (
+                  {revenue.transactions
+                    .slice((revPage - 1) * revPageSize, revPage * revPageSize)
+                    .map((t) => (
                     <tr key={t.id}>
                       <td>{formatDateTime(t.paidAt)}</td>
                       <td className="mono">{t.paymentNo}</td>
@@ -309,6 +318,14 @@ export default function ReportsPage() {
                 </tbody>
               </table>
             </div>
+            <Pagination
+              totalItems={revenue.transactions.length}
+              currentPage={revPage}
+              pageSize={revPageSize}
+              onPageChange={setRevPage}
+              onPageSizeChange={setRevPageSize}
+              itemLabel="transaksi"
+            />
           </div>
         </>
       )}
@@ -406,7 +423,9 @@ export default function ReportsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {arrears.items.map((item) => (
+                  {arrears.items
+                    .slice((arrPage - 1) * arrPageSize, arrPage * arrPageSize)
+                    .map((item) => (
                     <tr key={item.id}>
                       <td>
                         <div className="mono" style={{ fontWeight: 700 }}>{item.invoiceNo}</div>
@@ -447,6 +466,14 @@ export default function ReportsPage() {
                 </tbody>
               </table>
             </div>
+            <Pagination
+              totalItems={arrears.items.length}
+              currentPage={arrPage}
+              pageSize={arrPageSize}
+              onPageChange={setArrPage}
+              onPageSizeChange={setArrPageSize}
+              itemLabel="piutang"
+            />
           </div>
         </>
       )}

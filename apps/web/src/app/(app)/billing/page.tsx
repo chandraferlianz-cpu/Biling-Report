@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, formatDate, formatDateTime, formatRupiah, MONTH_NAMES } from '@/lib/api';
 import { Modal } from '@/components/Modal';
+import { Pagination } from '@/components/Pagination';
 import { ReceiptData, ThermalReceipt } from '@/components/ThermalReceipt';
 
 interface InvoiceItem {
@@ -79,6 +80,10 @@ export default function BillingPage() {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [routerFilter, setRouterFilter] = useState('ALL');
   const [search, setSearch] = useState('');
+  const [invPage, setInvPage] = useState(1);
+  const [invPageSize, setInvPageSize] = useState(20);
+  const [waPage, setWaPage] = useState(1);
+  const [waPageSize, setWaPageSize] = useState(20);
   const [busy, setBusy] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
 
@@ -121,6 +126,7 @@ export default function BillingPage() {
     setInvoices(invs);
     setNotifications(logs);
     setCustomers(custs);
+    setInvPage(1);
     setSelectedIds((prev) => prev.filter((id) => invs.some((inv) => inv.id === id && inv.status !== 'PAID' && inv.status !== 'VOID')));
   }
 
@@ -144,9 +150,24 @@ export default function BillingPage() {
     [invoices, routerFilter],
   );
 
+  const paginatedInvoices = useMemo(() => {
+    const start = (invPage - 1) * invPageSize;
+    return visibleInvoices.slice(start, start + invPageSize);
+  }, [visibleInvoices, invPage, invPageSize]);
+
+  const paginatedNotifications = useMemo(() => {
+    const start = (waPage - 1) * waPageSize;
+    return notifications.slice(start, start + waPageSize);
+  }, [notifications, waPage, waPageSize]);
+
   const selectableInvoices = useMemo(
     () => visibleInvoices.filter((i) => i.status !== 'PAID' && i.status !== 'VOID'),
     [visibleInvoices],
+  );
+
+  const selectableOnPage = useMemo(
+    () => paginatedInvoices.filter((i) => i.status !== 'PAID' && i.status !== 'VOID'),
+    [paginatedInvoices],
   );
 
   const selectedInvoices = useMemo(
@@ -163,16 +184,21 @@ export default function BillingPage() {
     [selectedInvoices],
   );
 
-  const allSelectableChecked =
-    selectableInvoices.length > 0 &&
-    selectableInvoices.every((i) => selectedIds.includes(i.id));
+  const allOnPageChecked =
+    selectableOnPage.length > 0 &&
+    selectableOnPage.every((i) => selectedIds.includes(i.id));
 
-  function toggleSelectAll() {
-    if (allSelectableChecked) {
-      setSelectedIds([]);
+  function toggleSelectPage() {
+    const pageIds = selectableOnPage.map((i) => i.id);
+    if (allOnPageChecked) {
+      setSelectedIds((prev) => prev.filter((id) => !pageIds.includes(id)));
     } else {
-      setSelectedIds(selectableInvoices.map((i) => i.id));
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])));
     }
+  }
+
+  function selectAllFilteredUnpaid() {
+    setSelectedIds(selectableInvoices.map((i) => i.id));
   }
 
   function toggleSelectOne(id: string) {
@@ -589,7 +615,10 @@ export default function BillingPage() {
               <select
                 className="select"
                 value={routerFilter}
-                onChange={(e) => setRouterFilter(e.target.value)}
+                onChange={(e) => {
+                  setRouterFilter(e.target.value);
+                  setInvPage(1);
+                }}
               >
                 <option value="ALL">Semua Router / POP</option>
                 {routerNames.map((name) => (
@@ -615,7 +644,16 @@ export default function BillingPage() {
                     <strong className="mono">{formatRupiah(selectedTotalAmount)}</strong>
                   </span>
                 </div>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {selectedIds.length < selectableInvoices.length && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={selectAllFilteredUnpaid}
+                    >
+                      Pilih Semua ({selectableInvoices.length})
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
@@ -644,10 +682,10 @@ export default function BillingPage() {
                   <th style={{ width: 40, textAlign: 'center' }}>
                     <input
                       type="checkbox"
-                      aria-label="Pilih semua tagihan belum lunas"
-                      checked={allSelectableChecked}
-                      disabled={selectableInvoices.length === 0}
-                      onChange={toggleSelectAll}
+                      aria-label="Pilih semua tagihan di halaman ini"
+                      checked={allOnPageChecked}
+                      disabled={selectableOnPage.length === 0}
+                      onChange={toggleSelectPage}
                     />
                   </th>
                   <th>Invoice & Periode</th>
@@ -659,7 +697,7 @@ export default function BillingPage() {
                 </tr>
               </thead>
               <tbody>
-                {visibleInvoices.map((inv) => {
+                {paginatedInvoices.map((inv) => {
                   const remaining = Math.max(0, Number(inv.totalAmount) - Number(inv.paidAmount));
                   const canSelect = inv.status !== 'PAID' && inv.status !== 'VOID';
                   return (
@@ -767,6 +805,14 @@ export default function BillingPage() {
               </tbody>
             </table>
           </div>
+          <Pagination
+            totalItems={visibleInvoices.length}
+            currentPage={invPage}
+            pageSize={invPageSize}
+            onPageChange={setInvPage}
+            onPageSizeChange={setInvPageSize}
+            itemLabel="tagihan"
+          />
         </div>
       ) : (
         <div className="card">
@@ -783,7 +829,7 @@ export default function BillingPage() {
                 </tr>
               </thead>
               <tbody>
-                {notifications.map((n) => (
+                {paginatedNotifications.map((n) => (
                   <tr key={n.id}>
                     <td>{formatDateTime(n.sentAt || n.createdAt)}</td>
                     <td>
@@ -821,6 +867,14 @@ export default function BillingPage() {
               </tbody>
             </table>
           </div>
+          <Pagination
+            totalItems={notifications.length}
+            currentPage={waPage}
+            pageSize={waPageSize}
+            onPageChange={setWaPage}
+            onPageSizeChange={setWaPageSize}
+            itemLabel="notifikasi"
+          />
         </div>
       )}
 
