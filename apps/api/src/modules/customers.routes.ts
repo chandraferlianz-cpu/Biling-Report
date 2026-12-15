@@ -13,15 +13,15 @@ const router = Router();
 router.use(requireAuth);
 
 const createCustomerSchema = z.object({
-  fullName: z.string().min(2),
+  fullName: z.string().trim().min(1),
   nik: z.string().trim().max(32).optional().nullable(),
-  phoneWa: z.string().min(8),
-  address: z.string().min(3),
+  phoneWa: z.string().trim().min(1),
+  address: z.string().trim().min(1),
   odpInfo: z.string().trim().optional().nullable(),
   routerId: z.string().uuid(),
   packageId: z.string().uuid(),
-  pppoeUsername: z.string().min(3),
-  pppoePassword: z.string().min(3),
+  pppoeUsername: z.string().trim().min(1),
+  pppoePassword: z.string().min(1),
   billingDay: z.coerce.number().int().min(1).max(28).default(10),
   graceDays: z.coerce.number().int().min(0).max(30).default(3),
   syncToMikrotik: z.boolean().default(true),

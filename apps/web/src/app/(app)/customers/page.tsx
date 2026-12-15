@@ -81,6 +81,7 @@ export default function CustomersPage() {
   const [openAddCustomer, setOpenAddCustomer] = useState(false);
   const [openAddPackage, setOpenAddPackage] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<CustomerItem | null>(null);
+  const [editError, setEditError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const [form, setForm] = useState({
@@ -161,6 +162,7 @@ export default function CustomersPage() {
   }, [statusFilter, routerFilter]);
 
   function openEditModal(c: CustomerItem) {
+    setEditError('');
     setEditingCustomer(c);
     setEditForm({
       fullName: c.fullName,
@@ -183,6 +185,7 @@ export default function CustomersPage() {
     e.preventDefault();
     if (!editingCustomer) return;
     setBusyId('edit-cust');
+    setEditError('');
     setBanner(null);
     try {
       const res = await apiFetch<{ customer: CustomerItem; mikrotikSync?: { ok: boolean; error?: string } | null }>(
@@ -205,7 +208,9 @@ export default function CustomersPage() {
       });
       await loadAll();
     } catch (err) {
-      setBanner({ type: 'danger', text: err instanceof Error ? err.message : 'Gagal memperbarui data pelanggan' });
+      const msg = err instanceof Error ? err.message : 'Gagal memperbarui data pelanggan';
+      setEditError(msg);
+      setBanner({ type: 'danger', text: msg });
     } finally {
       setBusyId(null);
     }
@@ -760,6 +765,7 @@ export default function CustomersPage() {
       >
         {editingCustomer && (
           <form onSubmit={handleUpdateCustomer}>
+            {editError && <div className="alert alert-danger">{editError}</div>}
             <div className="form-grid">
               <div className="field">
                 <label>Nama Lengkap</label>

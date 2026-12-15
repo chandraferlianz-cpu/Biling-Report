@@ -60,7 +60,11 @@ export async function apiFetch<T = unknown>(
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `Request gagal (${res.status})`);
+    const parsed = data as { error?: string; details?: Array<{ field: string; message: string }> };
+    const detailText = parsed.details?.length
+      ? `: ${parsed.details.map((d) => `${d.field} (${d.message})`).join(', ')}`
+      : '';
+    throw new Error((parsed.error || `Request gagal (${res.status})`) + detailText);
   }
   return data as T;
 }
