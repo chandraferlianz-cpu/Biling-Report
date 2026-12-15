@@ -574,7 +574,8 @@ export default function CustomersPage() {
               >
                 {packages.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name} — {formatRupiah(p.price)} ({p.mikrotikProfile})
+                    {p.name} — {formatRupiah(p.price)}
+                    {p.mikrotikProfile.toLowerCase() !== p.name.toLowerCase() ? ` (${p.mikrotikProfile})` : ''}
                   </option>
                 ))}
               </select>

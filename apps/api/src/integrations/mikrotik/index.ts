@@ -363,16 +363,14 @@ export async function pullSyncSecretsFromMikrotik(
         const bwLabel = mtProf?.rateLimit
           ? mtProf.rateLimit.split(' ')[0]
           : effectiveProfileDisplay;
-        const friendlyName = /^paket\s/i.test(effectiveProfileDisplay)
-          ? effectiveProfileDisplay
-          : `Paket ${effectiveProfileDisplay.toUpperCase()}`;
+        const normalizedName = effectiveProfileDisplay.toUpperCase();
 
         const createdPkg =
           existingByCode ??
           (await prisma.package.create({
             data: {
               code: rawCode,
-              name: friendlyName,
+              name: normalizedName,
               bandwidthLabel: bwLabel,
               mikrotikProfile: mtProf?.name || effectiveProfileDisplay,
               price: parsedPrice,
@@ -579,10 +577,13 @@ export async function pullSyncAllRouters(options: PullSyncOptions = {}) {
     if (parsedPrice === null) continue;
 
     const bwLabel = prof.rateLimit ? prof.rateLimit.split(' ')[0] : prof.name;
+    const normalizedName = prof.name.trim().toUpperCase();
     const existing = pkgByProfile.get(key);
     if (existing) {
       const patch: Record<string, unknown> = {};
       if (!existing.isActive) patch.isActive = true;
+      if (existing.name !== normalizedName) patch.name = normalizedName;
+      if (existing.mikrotikProfile !== prof.name) patch.mikrotikProfile = prof.name;
       if (Number(existing.price) !== parsedPrice) patch.price = parsedPrice;
       if (
         prof.rateLimit &&
@@ -602,16 +603,10 @@ export async function pullSyncAllRouters(options: PullSyncOptions = {}) {
           .slice(0, 24) || `PKG-${parsedPrice}`;
       const existingByCode = await prisma.package.findUnique({ where: { code: rawCode } });
       if (!existingByCode) {
-        const friendlyName =
-          key === 'admin'
-            ? 'Internal / Admin'
-            : /^paket\s/i.test(prof.name)
-              ? prof.name
-              : `Paket ${prof.name.toUpperCase()}`;
         const created = await prisma.package.create({
           data: {
             code: rawCode,
-            name: friendlyName,
+            name: normalizedName,
             bandwidthLabel: bwLabel,
             mikrotikProfile: prof.name,
             price: parsedPrice,
