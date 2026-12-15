@@ -7,7 +7,11 @@ import {
   createPaymentGatewayTransaction,
   verifyWebhookRequest,
 } from '../integrations/payment-gateway';
-import { settleInvoiceAndUnisolate } from '../jobs/billing-engine';
+import {
+  settleBulkInvoices,
+  settleInvoiceAndUnisolate,
+  settleMultiMonthPayment,
+} from '../jobs/billing-engine';
 
 const router = Router();
 
@@ -133,6 +137,72 @@ router.post(
           address: env.ISP_ADDRESS,
         },
       });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+// 4. Pembayaran Massal (Bulk Payment banyak invoice sekaligus)
+const bulkPaymentSchema = z.object({
+  invoiceIds: z.array(z.string().uuid()).min(1).max(500),
+  method: z.enum(['CASH', 'BANK_TRANSFER']).default('CASH'),
+  notes: z.string().optional(),
+  sendWhatsApp: z.boolean().default(true),
+});
+
+router.post(
+  '/bulk',
+  requireAuth,
+  requireRoles('OWNER', 'ADMIN', 'CASHIER'),
+  async (req, res, next) => {
+    try {
+      const body = bulkPaymentSchema.parse(req.body);
+      const result = await settleBulkInvoices({
+        invoiceIds: body.invoiceIds,
+        method: body.method,
+        cashierId: req.user?.userId,
+        notes: body.notes,
+        sendWhatsApp: body.sendWhatsApp,
+      });
+      res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+// 5. Pembayaran Multi-Bulan / Masa Aktif (1 pelanggan bayar 1-24 bulan sekaligus)
+const multiMonthSchema = z.object({
+  customerId: z.string().uuid(),
+  startMonth: z.coerce.number().int().min(1).max(12),
+  startYear: z.coerce.number().int().min(2024).max(2035),
+  monthsCount: z.coerce.number().int().min(1).max(24),
+  method: z.enum(['CASH', 'BANK_TRANSFER']).default('CASH'),
+  discountTotal: z.coerce.number().min(0).default(0),
+  notes: z.string().optional(),
+  sendWhatsApp: z.boolean().default(true),
+});
+
+router.post(
+  '/multi-month',
+  requireAuth,
+  requireRoles('OWNER', 'ADMIN', 'CASHIER'),
+  async (req, res, next) => {
+    try {
+      const body = multiMonthSchema.parse(req.body);
+      const result = await settleMultiMonthPayment({
+        customerId: body.customerId,
+        startMonth: body.startMonth,
+        startYear: body.startYear,
+        monthsCount: body.monthsCount,
+        method: body.method,
+        discountTotal: body.discountTotal,
+        cashierId: req.user?.userId,
+        notes: body.notes,
+        sendWhatsApp: body.sendWhatsApp,
+      });
+      res.status(201).json(result);
     } catch (err) {
       next(err);
     }

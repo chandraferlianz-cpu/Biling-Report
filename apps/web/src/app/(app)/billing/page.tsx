@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   FilePlus2,
@@ -10,6 +10,8 @@ import {
   ExternalLink,
   Printer,
   Search,
+  CalendarRange,
+  CheckSquare,
 } from 'lucide-react';
 import { apiFetch, formatDate, formatDateTime, formatRupiah, MONTH_NAMES } from '@/lib/api';
 import { Modal } from '@/components/Modal';
@@ -45,6 +47,16 @@ interface InvoiceItem {
   }>;
 }
 
+interface CustomerOption {
+  id: string;
+  customerCode: string;
+  fullName: string;
+  pppoeUsername: string;
+  status: string;
+  router: { name: string };
+  package: { name: string; bandwidthLabel: string; price: string; taxPercent?: string };
+}
+
 interface NotificationLogItem {
   id: string;
   type: string;
@@ -59,31 +71,57 @@ interface NotificationLogItem {
 }
 
 export default function BillingPage() {
+  const now = new Date();
   const [tab, setTab] = useState<'invoices' | 'notifications'>('invoices');
   const [invoices, setInvoices] = useState<InvoiceItem[]>([]);
+  const [customers, setCustomers] = useState<CustomerOption[]>([]);
   const [notifications, setNotifications] = useState<NotificationLogItem[]>([]);
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [routerFilter, setRouterFilter] = useState('ALL');
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
 
+  // Single payment modal
   const [payModalInv, setPayModalInv] = useState<InvoiceItem | null>(null);
   const [payAmount, setPayAmount] = useState<number>(0);
   const [payMethod, setPayMethod] = useState<'CASH' | 'BANK_TRANSFER'>('CASH');
   const [payNotes, setPayNotes] = useState('');
   const [receiptData, setReceiptData] = useState<ReceiptData | null>(null);
 
+  // Bulk payment (Pembayaran Massal)
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [openBulkModal, setOpenBulkModal] = useState(false);
+  const [bulkMethod, setBulkMethod] = useState<'CASH' | 'BANK_TRANSFER'>('CASH');
+  const [bulkNotes, setBulkNotes] = useState('');
+  const [bulkSendWa, setBulkSendWa] = useState(true);
+
+  // Multi-month advance payment (Pembayaran Masa Aktif Multi-Bulan)
+  const [openMultiModal, setOpenMultiModal] = useState(false);
+  const [multiCustomerSearch, setMultiCustomerSearch] = useState('');
+  const [multiCustomerId, setMultiCustomerId] = useState('');
+  const [multiStartMonth, setMultiStartMonth] = useState(now.getMonth() + 1);
+  const [multiStartYear, setMultiStartYear] = useState(now.getFullYear());
+  const [multiMonthsCount, setMultiMonthsCount] = useState(3);
+  const [multiDiscount, setMultiDiscount] = useState(0);
+  const [multiMethod, setMultiMethod] = useState<'CASH' | 'BANK_TRANSFER'>('CASH');
+  const [multiNotes, setMultiNotes] = useState('');
+  const [multiSendWa, setMultiSendWa] = useState(true);
+
   async function loadData() {
     const qs = new URLSearchParams();
     if (statusFilter !== 'ALL') qs.set('status', statusFilter);
     if (search.trim()) qs.set('search', search.trim());
 
-    const [invs, logs] = await Promise.all([
+    const [invs, logs, custs] = await Promise.all([
       apiFetch<InvoiceItem[]>(`/invoices?${qs.toString()}`),
       apiFetch<NotificationLogItem[]>('/notifications'),
+      apiFetch<CustomerOption[]>('/customers'),
     ]);
     setInvoices(invs);
     setNotifications(logs);
+    setCustomers(custs);
+    setSelectedIds((prev) => prev.filter((id) => invs.some((inv) => inv.id === id && inv.status !== 'PAID' && inv.status !== 'VOID')));
   }
 
   useEffect(() => {
@@ -92,6 +130,88 @@ export default function BillingPage() {
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [statusFilter]);
+
+  const routerNames = useMemo(
+    () => Array.from(new Set(invoices.map((i) => i.customer.router.name))).sort(),
+    [invoices],
+  );
+
+  const visibleInvoices = useMemo(
+    () =>
+      routerFilter === 'ALL'
+        ? invoices
+        : invoices.filter((i) => i.customer.router.name === routerFilter),
+    [invoices, routerFilter],
+  );
+
+  const selectableInvoices = useMemo(
+    () => visibleInvoices.filter((i) => i.status !== 'PAID' && i.status !== 'VOID'),
+    [visibleInvoices],
+  );
+
+  const selectedInvoices = useMemo(
+    () => visibleInvoices.filter((i) => selectedIds.includes(i.id)),
+    [visibleInvoices, selectedIds],
+  );
+
+  const selectedTotalAmount = useMemo(
+    () =>
+      selectedInvoices.reduce(
+        (sum, inv) => sum + Math.max(0, Number(inv.totalAmount) - Number(inv.paidAmount)),
+        0,
+      ),
+    [selectedInvoices],
+  );
+
+  const allSelectableChecked =
+    selectableInvoices.length > 0 &&
+    selectableInvoices.every((i) => selectedIds.includes(i.id));
+
+  function toggleSelectAll() {
+    if (allSelectableChecked) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(selectableInvoices.map((i) => i.id));
+    }
+  }
+
+  function toggleSelectOne(id: string) {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  }
+
+  const filteredCustomersForMulti = useMemo(() => {
+    const q = multiCustomerSearch.trim().toLowerCase();
+    const activeList = customers.filter((c) => c.status !== 'TERMINATED');
+    if (!q) return activeList.slice(0, 80);
+    return activeList
+      .filter(
+        (c) =>
+          c.fullName.toLowerCase().includes(q) ||
+          c.pppoeUsername.toLowerCase().includes(q) ||
+          c.customerCode.toLowerCase().includes(q),
+      )
+      .slice(0, 80);
+  }, [customers, multiCustomerSearch]);
+
+  const selectedMultiCustomer = useMemo(
+    () => customers.find((c) => c.id === multiCustomerId) || null,
+    [customers, multiCustomerId],
+  );
+
+  const multiPreview = useMemo(() => {
+    const unitPrice = selectedMultiCustomer ? Number(selectedMultiCustomer.package.price) : 0;
+    const gross = unitPrice * multiMonthsCount;
+    const net = Math.max(0, gross - multiDiscount);
+    const startDate = new Date(multiStartYear, multiStartMonth - 1, 1);
+    const endDate = new Date(multiStartYear, multiStartMonth - 1 + multiMonthsCount - 1, 1);
+    const rangeLabel =
+      multiMonthsCount === 1
+        ? `${MONTH_NAMES[startDate.getMonth()]} ${startDate.getFullYear()}`
+        : `${MONTH_NAMES[startDate.getMonth()]} ${startDate.getFullYear()} s/d ${MONTH_NAMES[endDate.getMonth()]} ${endDate.getFullYear()}`;
+    return { unitPrice, gross, net, rangeLabel };
+  }, [selectedMultiCustomer, multiMonthsCount, multiDiscount, multiStartMonth, multiStartYear]);
 
   async function runGenerate() {
     setBusy('generate');
@@ -211,6 +331,90 @@ export default function BillingPage() {
     }
   }
 
+  async function submitBulkPayment(e: React.FormEvent) {
+    e.preventDefault();
+    if (selectedIds.length === 0) return;
+    setBusy('bulk-submit');
+    setBanner(null);
+    try {
+      const res = await apiFetch<{
+        settledCount: number;
+        skippedCount: number;
+        failedCount: number;
+        unisolatedCount: number;
+        totalAmount: number;
+      }>('/payments/bulk', {
+        method: 'POST',
+        body: JSON.stringify({
+          invoiceIds: selectedIds,
+          method: bulkMethod,
+          notes: bulkNotes.trim() || undefined,
+          sendWhatsApp: bulkSendWa,
+        }),
+      });
+
+      setOpenBulkModal(false);
+      setSelectedIds([]);
+      setBulkNotes('');
+      setBanner({
+        type: res.failedCount > 0 ? 'danger' : 'success',
+        text: `Pembayaran massal selesai: ${res.settledCount} tagihan lunas (${formatRupiah(res.totalAmount)}), ${res.unisolatedCount} isolir dibuka otomatis${
+          res.failedCount > 0 ? `, ${res.failedCount} gagal` : ''
+        }.`,
+      });
+      await loadData();
+    } catch (err) {
+      setBanner({ type: 'danger', text: err instanceof Error ? err.message : 'Pembayaran massal gagal' });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function submitMultiMonthPayment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!multiCustomerId) return;
+    setBusy('multi-submit');
+    setBanner(null);
+    try {
+      const res = await apiFetch<{
+        periodRangeLabel: string;
+        monthsPaid: number;
+        totalPaid: number;
+        unisolated: boolean;
+        skippedAlreadyPaid: string[];
+        receipt: ReceiptData;
+      }>('/payments/multi-month', {
+        method: 'POST',
+        body: JSON.stringify({
+          customerId: multiCustomerId,
+          startMonth: multiStartMonth,
+          startYear: multiStartYear,
+          monthsCount: multiMonthsCount,
+          method: multiMethod,
+          discountTotal: multiDiscount,
+          notes: multiNotes.trim() || undefined,
+          sendWhatsApp: multiSendWa,
+        }),
+      });
+
+      setOpenMultiModal(false);
+      setMultiDiscount(0);
+      setMultiNotes('');
+      setReceiptData(res.receipt);
+      setBanner({
+        type: 'success',
+        text: `Pembayaran multi-bulan berhasil (${res.periodRangeLabel}, total ${formatRupiah(res.totalPaid)}). ${
+          res.unisolated ? 'Isolir MikroTik otomatis dibuka.' : ''
+        }${res.skippedAlreadyPaid.length > 0 ? ` Dilewati (sudah lunas): ${res.skippedAlreadyPaid.join(', ')}.` : ''}`,
+      });
+      await loadData();
+    } catch (err) {
+      setBanner({ type: 'danger', text: err instanceof Error ? err.message : 'Pembayaran multi-bulan gagal' });
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function openExistingReceipt(paymentId: string) {
     try {
       const res = await apiFetch<{
@@ -265,12 +469,24 @@ export default function BillingPage() {
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Tagihan, Kasir & Notifikasi WA</h1>
+          <h1 className="page-title">Tagihan, Kasir & Pembayaran Masa</h1>
           <p className="page-subtitle">
-            Generate invoice bulanan, pembayaran kasir dengan struk thermal, auto-isolir, dan link bayar Payment Gateway.
+            Generate invoice bulanan, pembayaran satuan, pembayaran massal banyak pelanggan, bayar multi-bulan di muka, dan struk thermal.
           </p>
         </div>
         <div className="actions-row">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => {
+              if (!multiCustomerId && customers[0]) setMultiCustomerId(customers[0].id);
+              setOpenMultiModal(true);
+            }}
+            id="btn-open-multi-month"
+          >
+            <CalendarRange size={14} />
+            Bayar Multi-Bulan
+          </button>
           <button
             type="button"
             className="btn btn-secondary"
@@ -278,7 +494,7 @@ export default function BillingPage() {
             onClick={runSendReminders}
           >
             <MessageSquare size={14} />
-            Kirim Pengingat WA
+            Pengingat WA
           </button>
           <button
             type="button"
@@ -288,7 +504,7 @@ export default function BillingPage() {
             id="btn-run-auto-isolir"
           >
             <ShieldAlert size={14} />
-            Jalankan Auto-Isolir
+            Auto-Isolir
           </button>
           <button
             type="button"
@@ -298,7 +514,7 @@ export default function BillingPage() {
             id="btn-generate-invoices"
           >
             <FilePlus2 size={14} />
-            Generate Invoice Bulan Ini
+            Generate Invoice
           </button>
         </div>
       </div>
@@ -318,7 +534,7 @@ export default function BillingPage() {
           className={`tab-btn ${tab === 'invoices' ? 'active' : ''}`}
           onClick={() => setTab('invoices')}
         >
-          Daftar Tagihan ({invoices.length})
+          Daftar Tagihan ({visibleInvoices.length})
         </button>
         <button
           type="button"
@@ -331,7 +547,7 @@ export default function BillingPage() {
 
       {tab === 'invoices' ? (
         <div className="card">
-          <div className="card-header">
+          <div className="card-header" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 12 }}>
             <form
               className="toolbar"
               style={{ marginBottom: 0, width: '100%' }}
@@ -340,7 +556,7 @@ export default function BillingPage() {
                 loadData();
               }}
             >
-              <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: 340 }}>
+              <div style={{ position: 'relative', flex: '1 1 220px', maxWidth: 320 }}>
                 <Search
                   size={15}
                   style={{
@@ -370,16 +586,70 @@ export default function BillingPage() {
                 <option value="PARTIAL">Cicilan (PARTIAL)</option>
                 <option value="PAID">Lunas (PAID)</option>
               </select>
+              <select
+                className="select"
+                value={routerFilter}
+                onChange={(e) => setRouterFilter(e.target.value)}
+              >
+                <option value="ALL">Semua Router / POP</option>
+                {routerNames.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
               <button type="submit" className="btn btn-secondary">
                 Filter
               </button>
             </form>
+
+            {selectedIds.length > 0 && (
+              <div
+                className="alert alert-info"
+                style={{ marginBottom: 0, padding: '10px 14px' }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <CheckSquare size={16} />
+                  <span>
+                    <strong>{selectedIds.length} tagihan dipilih</strong> — Total:{' '}
+                    <strong className="mono">{formatRupiah(selectedTotalAmount)}</strong>
+                  </span>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setSelectedIds([])}
+                  >
+                    Batal Pilih
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => setOpenBulkModal(true)}
+                    id="btn-open-bulk-pay"
+                  >
+                    <Banknote size={14} />
+                    Bayar Massal ({selectedIds.length})
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="table-wrap">
             <table className="data-table">
               <thead>
                 <tr>
+                  <th style={{ width: 40, textAlign: 'center' }}>
+                    <input
+                      type="checkbox"
+                      aria-label="Pilih semua tagihan belum lunas"
+                      checked={allSelectableChecked}
+                      disabled={selectableInvoices.length === 0}
+                      onChange={toggleSelectAll}
+                    />
+                  </th>
                   <th>Invoice & Periode</th>
                   <th>Pelanggan</th>
                   <th>Jatuh Tempo</th>
@@ -389,10 +659,20 @@ export default function BillingPage() {
                 </tr>
               </thead>
               <tbody>
-                {invoices.map((inv) => {
+                {visibleInvoices.map((inv) => {
                   const remaining = Math.max(0, Number(inv.totalAmount) - Number(inv.paidAmount));
+                  const canSelect = inv.status !== 'PAID' && inv.status !== 'VOID';
                   return (
                     <tr key={inv.id}>
+                      <td style={{ textAlign: 'center' }}>
+                        <input
+                          type="checkbox"
+                          disabled={!canSelect}
+                          checked={selectedIds.includes(inv.id)}
+                          onChange={() => toggleSelectOne(inv.id)}
+                          aria-label={`Pilih ${inv.invoiceNo}`}
+                        />
+                      </td>
                       <td>
                         <div className="mono" style={{ fontWeight: 700 }}>{inv.invoiceNo}</div>
                         <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
@@ -402,7 +682,7 @@ export default function BillingPage() {
                       <td>
                         <div style={{ fontWeight: 600 }}>{inv.customer.fullName}</div>
                         <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                          {inv.customer.package.name} •{' '}
+                          {inv.customer.package.name} • {inv.customer.router.name} •{' '}
                           <span
                             className={`badge ${inv.customer.status === 'ISOLATED' ? 'badge-danger' : 'badge-neutral'}`}
                             style={{ padding: '0 6px', fontSize: 10.5 }}
@@ -544,7 +824,7 @@ export default function BillingPage() {
         </div>
       )}
 
-      {/* Modal Bayar Kasir */}
+      {/* Modal Bayar Kasir Satuan */}
       <Modal
         open={Boolean(payModalInv)}
         title={`Terima Pembayaran — ${payModalInv?.invoiceNo || ''}`}
@@ -607,6 +887,268 @@ export default function BillingPage() {
             </div>
           </form>
         )}
+      </Modal>
+
+      {/* Modal Pembayaran Massal (Bulk Payment) */}
+      <Modal
+        open={openBulkModal}
+        title={`Konfirmasi Pembayaran Massal (${selectedIds.length} Tagihan)`}
+        onClose={() => setOpenBulkModal(false)}
+        maxWidth={500}
+      >
+        <form onSubmit={submitBulkPayment} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ background: 'var(--bg-canvas)', padding: 14, borderRadius: 10 }}>
+            <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+              Total tagihan yang akan dilunasi sekaligus:
+            </div>
+            <div className="mono" style={{ fontSize: 20, fontWeight: 700, color: 'var(--brand-text)', marginTop: 4 }}>
+              {formatRupiah(selectedTotalAmount)}
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
+              {selectedIds.length} invoice terpilih • Pelanggan terisolir yang lunas akan otomatis dibuka isolirnya di MikroTik.
+            </div>
+          </div>
+
+          <div className="field">
+            <label>Metode Pembayaran</label>
+            <select
+              className="select"
+              value={bulkMethod}
+              onChange={(e) => setBulkMethod(e.target.value as 'CASH' | 'BANK_TRANSFER')}
+            >
+              <option value="CASH">Tunai Kasir / Setoran Kolektor</option>
+              <option value="BANK_TRANSFER">Transfer Bank</option>
+            </select>
+          </div>
+
+          <div className="field">
+            <label>Catatan Kolektif (Opsional)</label>
+            <input
+              className="input"
+              value={bulkNotes}
+              onChange={(e) => setBulkNotes(e.target.value)}
+              placeholder="cth: Setoran kolektor area Ngimbang"
+            />
+          </div>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={bulkSendWa}
+              onChange={(e) => setBulkSendWa(e.target.checked)}
+            />
+            Kirim bukti bayar lunas via WhatsApp ke masing-masing pelanggan
+          </label>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
+            <button type="button" className="btn btn-secondary" onClick={() => setOpenBulkModal(false)}>
+              Batal
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={busy === 'bulk-submit'} id="btn-confirm-bulk-pay">
+              {busy === 'bulk-submit' ? 'Melunasi...' : `Lunasi ${selectedIds.length} Tagihan Sekarang`}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal Pembayaran Multi-Bulan / Masa Aktif */}
+      <Modal
+        open={openMultiModal}
+        title="Pembayaran Masa Aktif (Multi-Bulan)"
+        onClose={() => setOpenMultiModal(false)}
+        maxWidth={560}
+      >
+        <form onSubmit={submitMultiMonthPayment} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="field">
+            <label>Cari Pelanggan (Nama / PPPoE / Kode)</label>
+            <input
+              className="input"
+              placeholder="Ketik nama atau username PPPoE..."
+              value={multiCustomerSearch}
+              onChange={(e) => setMultiCustomerSearch(e.target.value)}
+            />
+          </div>
+
+          <div className="field">
+            <label>Pilih Pelanggan</label>
+            <select
+              className="select"
+              required
+              value={multiCustomerId}
+              onChange={(e) => setMultiCustomerId(e.target.value)}
+            >
+              <option value="">-- Pilih pelanggan --</option>
+              {filteredCustomersForMulti.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.fullName} ({c.pppoeUsername}) — {c.package.name} ({formatRupiah(c.package.price)}/bln)
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="form-grid">
+            <div className="field">
+              <label>Mulai Bulan</label>
+              <select
+                className="select"
+                value={multiStartMonth}
+                onChange={(e) => setMultiStartMonth(Number(e.target.value))}
+              >
+                {MONTH_NAMES.map((m, idx) => (
+                  <option key={m} value={idx + 1}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label>Tahun Mulai</label>
+              <select
+                className="select"
+                value={multiStartYear}
+                onChange={(e) => setMultiStartYear(Number(e.target.value))}
+              >
+                {[now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1, now.getFullYear() + 2].map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="field">
+            <label>Durasi Masa Aktif (Bulan)</label>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              {[2, 3, 6, 12].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  className={`btn btn-sm ${multiMonthsCount === n ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => setMultiMonthsCount(n)}
+                >
+                  {n} Bulan
+                </button>
+              ))}
+              <input
+                type="number"
+                min={1}
+                max={24}
+                className="input mono"
+                style={{ width: 82, height: 30 }}
+                value={multiMonthsCount}
+                onChange={(e) => setMultiMonthsCount(Math.max(1, Math.min(24, Number(e.target.value))))}
+              />
+            </div>
+          </div>
+
+          <div className="form-grid">
+            <div className="field">
+              <label>Potongan / Diskon Total (IDR)</label>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input
+                  type="number"
+                  min={0}
+                  className="input mono"
+                  style={{ flex: 1 }}
+                  value={multiDiscount}
+                  onChange={(e) => setMultiDiscount(Math.max(0, Number(e.target.value)))}
+                />
+                {multiPreview.unitPrice > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ height: 36 }}
+                    onClick={() => setMultiDiscount(multiPreview.unitPrice)}
+                    title="Set potongan sebesar 1 bulan gratis"
+                  >
+                    Gratis 1 Bln
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="field">
+              <label>Metode Pembayaran</label>
+              <select
+                className="select"
+                value={multiMethod}
+                onChange={(e) => setMultiMethod(e.target.value as 'CASH' | 'BANK_TRANSFER')}
+              >
+                <option value="CASH">Tunai Kasir</option>
+                <option value="BANK_TRANSFER">Transfer Bank</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="field">
+            <label>Catatan (Opsional)</label>
+            <input
+              className="input"
+              value={multiNotes}
+              onChange={(e) => setMultiNotes(e.target.value)}
+              placeholder="cth: Promo bayar 12 bulan gratis 1 bulan"
+            />
+          </div>
+
+          {selectedMultiCustomer && (
+            <div style={{ background: 'var(--bg-canvas)', padding: 14, borderRadius: 10, fontSize: 13 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                <span style={{ color: 'var(--text-secondary)' }}>Periode Masa Aktif</span>
+                <strong>{multiPreview.rangeLabel}</strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                <span style={{ color: 'var(--text-secondary)' }}>
+                  Subtotal ({multiMonthsCount} × {formatRupiah(multiPreview.unitPrice)})
+                </span>
+                <span className="mono">{formatRupiah(multiPreview.gross)}</span>
+              </div>
+              {multiDiscount > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4, color: 'var(--success)' }}>
+                  <span>Potongan / Diskon</span>
+                  <span className="mono">- {formatRupiah(multiDiscount)}</span>
+                </div>
+              )}
+              <div
+                style={{
+                  borderTop: '1px solid var(--border-subtle)',
+                  marginTop: 8,
+                  paddingTop: 8,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                }}
+              >
+                <strong>Total Harus Dibayar</strong>
+                <strong className="mono" style={{ fontSize: 18, color: 'var(--brand-text)' }}>
+                  {formatRupiah(multiPreview.net)}
+                </strong>
+              </div>
+            </div>
+          )}
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={multiSendWa}
+              onChange={(e) => setMultiSendWa(e.target.checked)}
+            />
+            Kirim 1 struk WhatsApp ringkas untuk seluruh masa aktif
+          </label>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 4 }}>
+            <button type="button" className="btn btn-secondary" onClick={() => setOpenMultiModal(false)}>
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={busy === 'multi-submit' || !multiCustomerId}
+              id="btn-confirm-multi-month"
+            >
+              {busy === 'multi-submit' ? 'Memproses...' : `Proses Bayar ${multiMonthsCount} Bulan`}
+            </button>
+          </div>
+        </form>
       </Modal>
 
       {/* Modal Struk Thermal */}
