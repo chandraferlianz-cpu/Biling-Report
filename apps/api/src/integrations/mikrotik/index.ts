@@ -4,6 +4,7 @@ import { decryptSecret } from '../../lib/crypto';
 import { RouterOsV7RestAdapter } from './rest-v7.adapter';
 import { MikrotikSimulatorAdapter } from './simulator.adapter';
 import { MikrotikAdapter, RouterConnectionConfig } from './types';
+import { parsePriceFromPackageName } from '../../utils/package-price';
 
 export function buildRouterConfig(router: Router): RouterConnectionConfig {
   return {
@@ -335,9 +336,33 @@ export async function pullSyncSecretsFromMikrotik(
 
     const isStillIsolirProfile =
       effectiveProfile === router.isolirProfile.toLowerCase();
-    const matchedPkg = !isStillIsolirProfile
+    let matchedPkg = !isStillIsolirProfile
       ? pkgByProfile.get(effectiveProfile)
       : undefined;
+
+    // Jika profile MikroTik mengandung nominal harga (mis. "150K", "Paket 200K") dan belum ada di tabel packages, buat otomatis
+    if (!matchedPkg && !isStillIsolirProfile && effectiveProfile) {
+      const parsedPrice = parsePriceFromPackageName(secret.profile) ?? parsePriceFromPackageName(effectiveProfile);
+      if (parsedPrice !== null) {
+        const rawCode = effectiveProfile.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || `PKG-${parsedPrice}`;
+        const existingByCode = await prisma.package.findUnique({ where: { code: rawCode } });
+        const createdPkg =
+          existingByCode ??
+          (await prisma.package.create({
+            data: {
+              code: rawCode,
+              name: secret.profile.trim() || rawCode,
+              bandwidthLabel: secret.profile.trim() || rawCode,
+              mikrotikProfile: secret.profile.trim() || effectiveProfile,
+              price: parsedPrice,
+              taxPercent: 0,
+              description: `Auto-created dari profile MikroTik (${router.name})`,
+            },
+          }));
+        pkgByProfile.set(effectiveProfile, createdPkg);
+        matchedPkg = createdPkg;
+      }
+    }
 
     const rawComment = (secret.comment || '').trim();
     const cleanArea =

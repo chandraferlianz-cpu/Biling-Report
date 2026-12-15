@@ -269,7 +269,7 @@ export default function BillingPage() {
     try {
       const res = await apiFetch<{ created: number; skipped: number; month: number; year: number }>(
         '/invoices/generate',
-        { method: 'POST', body: JSON.stringify({ sendWhatsApp: true, prorateNewCustomers: true }) },
+        { method: 'POST', body: JSON.stringify({ sendWhatsApp: true, prorateNewCustomers: false }) },
       );
       setBanner({
         type: 'success',
@@ -278,6 +278,29 @@ export default function BillingPage() {
       await loadData();
     } catch (err) {
       setBanner({ type: 'danger', text: err instanceof Error ? err.message : 'Gagal generate invoice' });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function runSyncPackagePrices() {
+    setBusy('sync-prices');
+    setBanner(null);
+    try {
+      const res = await apiFetch<{
+        updatedPackagesCount: number;
+        updatedInvoicesCount: number;
+      }>('/invoices/sync-package-prices', {
+        method: 'POST',
+        body: JSON.stringify({ updateUnpaidInvoices: true }),
+      });
+      setBanner({
+        type: 'success',
+        text: `Penyesuaian harga selesai: ${res.updatedPackagesCount} paket diperbarui dari nama paket (mis. 150K → Rp 150.000) & ${res.updatedInvoicesCount} tagihan belum lunas disesuaikan ke harga penuh.`,
+      });
+      await loadData();
+    } catch (err) {
+      setBanner({ type: 'danger', text: err instanceof Error ? err.message : 'Gagal menyesuaikan harga paket' });
     } finally {
       setBusy(null);
     }
@@ -525,6 +548,17 @@ export default function BillingPage() {
           </p>
         </div>
         <div className="actions-row">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={busy === 'sync-prices'}
+            onClick={runSyncPackagePrices}
+            title="Baca nominal harga dari nama paket (mis. Paket 150K -> Rp 150.000) dan perbarui tagihan belum lunas"
+            id="btn-sync-package-prices"
+          >
+            <Banknote size={14} />
+            {busy === 'sync-prices' ? 'Menyesuaikan...' : 'Sesuaikan Harga Paket'}
+          </button>
           <button
             type="button"
             className="btn btn-secondary"

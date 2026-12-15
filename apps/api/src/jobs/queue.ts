@@ -62,7 +62,7 @@ export function initBackgroundWorkers() {
     cron.schedule('5 0 1 * *', async () => {
       try {
         console.log('[CRON] Menjalankan generate invoice bulanan...');
-        await generateMonthlyInvoices({ sendWhatsApp: true, prorateNewCustomers: true });
+        await generateMonthlyInvoices({ sendWhatsApp: true, prorateNewCustomers: false });
       } catch (err) {
         console.error('[CRON] Gagal generate invoice:', err);
       }

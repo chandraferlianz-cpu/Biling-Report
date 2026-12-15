@@ -10,6 +10,7 @@ import {
   sendDueDateReminders,
 } from '../jobs/billing-engine';
 import { buildWhatsAppMessage, sendWhatsAppNotification } from '../integrations/whatsapp';
+import { syncPackagePricesFromNames } from '../utils/package-price';
 
 const router = Router();
 
@@ -144,6 +145,16 @@ router.post('/send-reminders', requireRoles('OWNER', 'ADMIN', 'CASHIER'), async 
   try {
     const daysBefore = req.body?.daysBefore ? Number(req.body.daysBefore) : 3;
     const result = await sendDueDateReminders(daysBefore);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/sync-package-prices', requireRoles('OWNER', 'ADMIN'), async (req, res, next) => {
+  try {
+    const updateUnpaidInvoices = req.body?.updateUnpaidInvoices !== false;
+    const result = await syncPackagePricesFromNames({ updateUnpaidInvoices });
     res.json(result);
   } catch (err) {
     next(err);
