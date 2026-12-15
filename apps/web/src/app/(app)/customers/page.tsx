@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, RefreshCw, ShieldAlert, ShieldCheck, Search, Package as PackageIcon } from 'lucide-react';
-import { apiFetch, formatRupiah } from '@/lib/api';
+import { apiFetch, formatDateTime, formatRupiah } from '@/lib/api';
 import { Modal } from '@/components/Modal';
 import { Pagination } from '@/components/Pagination';
+import { LiveStatusBadge, useLiveMikrotikSessions } from '@/components/LiveStatusBadge';
 
 interface RouterItem {
   id: string;
@@ -48,10 +49,32 @@ export default function CustomersPage() {
   const [packages, setPackages] = useState<PackageItem[]>([]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [liveFilter, setLiveFilter] = useState<'ALL' | 'ONLINE' | 'OFFLINE'>('ALL');
   const [custPage, setCustPage] = useState(1);
   const [custPageSize, setCustPageSize] = useState(20);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
+
+  const liveSessions = useLiveMikrotikSessions(30000);
+
+  const liveCounts = useMemo(() => {
+    let online = 0;
+    let offline = 0;
+    for (const c of customers) {
+      const st = liveSessions.lookupSession(c.pppoeUsername, c.router.id).state;
+      if (st === 'ONLINE') online += 1;
+      else if (st === 'OFFLINE') offline += 1;
+    }
+    return { online, offline };
+  }, [customers, liveSessions]);
+
+  const visibleCustomers = useMemo(() => {
+    if (liveFilter === 'ALL') return customers;
+    return customers.filter((c) => {
+      const st = liveSessions.lookupSession(c.pppoeUsername, c.router.id).state;
+      return st === liveFilter;
+    });
+  }, [customers, liveFilter, liveSessions]);
 
   const [openAddCustomer, setOpenAddCustomer] = useState(false);
   const [openAddPackage, setOpenAddPackage] = useState(false);
@@ -252,7 +275,7 @@ export default function CustomersPage() {
 
       {tab === 'customers' ? (
         <div className="card">
-          <div className="card-header">
+          <div className="card-header" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
             <form
               className="toolbar"
               style={{ marginBottom: 0, width: '100%' }}
@@ -290,10 +313,48 @@ export default function CustomersPage() {
                 <option value="ISOLATED">Terisolir</option>
                 <option value="SUSPENDED">Suspended</option>
               </select>
+              <select
+                className="select"
+                value={liveFilter}
+                onChange={(e) => {
+                  setLiveFilter(e.target.value as 'ALL' | 'ONLINE' | 'OFFLINE');
+                  setCustPage(1);
+                }}
+              >
+                <option value="ALL">Semua Koneksi</option>
+                <option value="ONLINE">Online Live ({liveCounts.online})</option>
+                <option value="OFFLINE">Offline ({liveCounts.offline})</option>
+              </select>
               <button type="submit" className="btn btn-secondary">
                 Filter
               </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={liveSessions.loading}
+                onClick={() => liveSessions.refresh(true)}
+                title="Tarik status PPPoE live terbaru dari MikroTik"
+              >
+                <RefreshCw size={14} />
+                {liveSessions.loading ? 'Cek...' : 'Refresh Live'}
+              </button>
             </form>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12.5 }}>
+              <span className="badge badge-success">
+                <span className="live-dot live-dot-online" />
+                Online Live: {liveCounts.online}
+              </span>
+              <span className="badge badge-danger">
+                <span className="live-dot live-dot-offline" />
+                Offline: {liveCounts.offline}
+              </span>
+              {liveSessions.data?.fetchedAt && (
+                <span style={{ color: 'var(--text-muted)', fontSize: 11.5 }}>
+                  Update live terakhir: {formatDateTime(liveSessions.data.fetchedAt)} (auto-refresh 30 dtk)
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="table-wrap">
@@ -302,6 +363,7 @@ export default function CustomersPage() {
                 <tr>
                   <th>Pelanggan</th>
                   <th>PPPoE & Router</th>
+                  <th>Koneksi Live</th>
                   <th>Paket / Profile</th>
                   <th>Jatuh Tempo</th>
                   <th>Status</th>
@@ -309,9 +371,11 @@ export default function CustomersPage() {
                 </tr>
               </thead>
               <tbody>
-                {customers
+                {visibleCustomers
                   .slice((custPage - 1) * custPageSize, custPage * custPageSize)
-                  .map((c) => (
+                  .map((c) => {
+                  const live = liveSessions.lookupSession(c.pppoeUsername, c.router.id);
+                  return (
                   <tr key={c.id}>
                     <td>
                       <div style={{ fontWeight: 700 }}>{c.fullName}</div>
@@ -327,6 +391,9 @@ export default function CustomersPage() {
                       <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                         {c.router.name} • {c.router.areaPop}
                       </div>
+                    </td>
+                    <td>
+                      <LiveStatusBadge state={live.state} session={live.session} />
                     </td>
                     <td>
                       <div style={{ fontWeight: 600 }}>{c.package.name}</div>
@@ -389,10 +456,11 @@ export default function CustomersPage() {
                       </div>
                     </td>
                   </tr>
-                ))}
-                {!loading && customers.length === 0 && (
+                  );
+                })}
+                {!loading && visibleCustomers.length === 0 && (
                   <tr>
-                    <td colSpan={6} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    <td colSpan={7} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
                       Tidak ada pelanggan ditemukan.
                     </td>
                   </tr>
@@ -401,7 +469,7 @@ export default function CustomersPage() {
             </table>
           </div>
           <Pagination
-            totalItems={customers.length}
+            totalItems={visibleCustomers.length}
             currentPage={custPage}
             pageSize={custPageSize}
             onPageChange={setCustPage}

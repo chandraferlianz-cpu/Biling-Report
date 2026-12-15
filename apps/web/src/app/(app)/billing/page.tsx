@@ -12,10 +12,12 @@ import {
   Search,
   CalendarRange,
   CheckSquare,
+  RefreshCw,
 } from 'lucide-react';
 import { apiFetch, formatDate, formatDateTime, formatRupiah, MONTH_NAMES } from '@/lib/api';
 import { Modal } from '@/components/Modal';
 import { Pagination } from '@/components/Pagination';
+import { LiveStatusBadge, useLiveMikrotikSessions } from '@/components/LiveStatusBadge';
 import { ReceiptData, ThermalReceipt } from '@/components/ThermalReceipt';
 
 interface InvoiceItem {
@@ -36,7 +38,7 @@ interface InvoiceItem {
     pppoeUsername: string;
     status: string;
     package: { name: string; bandwidthLabel: string };
-    router: { name: string; areaPop: string };
+    router: { id?: string; name: string; areaPop: string };
   };
   payments: Array<{
     id: string;
@@ -79,6 +81,7 @@ export default function BillingPage() {
   const [notifications, setNotifications] = useState<NotificationLogItem[]>([]);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [routerFilter, setRouterFilter] = useState('ALL');
+  const [liveFilter, setLiveFilter] = useState<'ALL' | 'ONLINE' | 'OFFLINE'>('ALL');
   const [search, setSearch] = useState('');
   const [invPage, setInvPage] = useState(1);
   const [invPageSize, setInvPageSize] = useState(20);
@@ -86,6 +89,8 @@ export default function BillingPage() {
   const [waPageSize, setWaPageSize] = useState(20);
   const [busy, setBusy] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
+
+  const liveSessions = useLiveMikrotikSessions(30000);
 
   // Single payment modal
   const [payModalInv, setPayModalInv] = useState<InvoiceItem | null>(null);
@@ -142,13 +147,32 @@ export default function BillingPage() {
     [invoices],
   );
 
-  const visibleInvoices = useMemo(
+  const routerFilteredInvoices = useMemo(
     () =>
       routerFilter === 'ALL'
         ? invoices
         : invoices.filter((i) => i.customer.router.name === routerFilter),
     [invoices, routerFilter],
   );
+
+  const liveCounts = useMemo(() => {
+    let online = 0;
+    let offline = 0;
+    for (const inv of routerFilteredInvoices) {
+      const st = liveSessions.lookupSession(inv.customer.pppoeUsername, inv.customer.router.id).state;
+      if (st === 'ONLINE') online += 1;
+      else if (st === 'OFFLINE') offline += 1;
+    }
+    return { online, offline };
+  }, [routerFilteredInvoices, liveSessions]);
+
+  const visibleInvoices = useMemo(() => {
+    if (liveFilter === 'ALL') return routerFilteredInvoices;
+    return routerFilteredInvoices.filter((inv) => {
+      const st = liveSessions.lookupSession(inv.customer.pppoeUsername, inv.customer.router.id).state;
+      return st === liveFilter;
+    });
+  }, [routerFilteredInvoices, liveFilter, liveSessions]);
 
   const paginatedInvoices = useMemo(() => {
     const start = (invPage - 1) * invPageSize;
@@ -627,10 +651,48 @@ export default function BillingPage() {
                   </option>
                 ))}
               </select>
+              <select
+                className="select"
+                value={liveFilter}
+                onChange={(e) => {
+                  setLiveFilter(e.target.value as 'ALL' | 'ONLINE' | 'OFFLINE');
+                  setInvPage(1);
+                }}
+              >
+                <option value="ALL">Semua Koneksi</option>
+                <option value="ONLINE">Online Live ({liveCounts.online})</option>
+                <option value="OFFLINE">Offline ({liveCounts.offline})</option>
+              </select>
               <button type="submit" className="btn btn-secondary">
                 Filter
               </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={liveSessions.loading}
+                onClick={() => liveSessions.refresh(true)}
+                title="Tarik status PPPoE live terbaru dari MikroTik"
+              >
+                <RefreshCw size={14} />
+                {liveSessions.loading ? 'Cek...' : 'Refresh Live'}
+              </button>
             </form>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12.5 }}>
+              <span className="badge badge-success">
+                <span className="live-dot live-dot-online" />
+                Online Live: {liveCounts.online}
+              </span>
+              <span className="badge badge-danger">
+                <span className="live-dot live-dot-offline" />
+                Offline: {liveCounts.offline}
+              </span>
+              {liveSessions.data?.fetchedAt && (
+                <span style={{ color: 'var(--text-muted)', fontSize: 11.5 }}>
+                  Update live terakhir: {formatDateTime(liveSessions.data.fetchedAt)} (auto-refresh 30 dtk)
+                </span>
+              )}
+            </div>
 
             {selectedIds.length > 0 && (
               <div
@@ -690,6 +752,7 @@ export default function BillingPage() {
                   </th>
                   <th>Invoice & Periode</th>
                   <th>Pelanggan</th>
+                  <th>Koneksi MikroTik</th>
                   <th>Jatuh Tempo</th>
                   <th>Total / Terbayar</th>
                   <th>Status</th>
@@ -700,6 +763,7 @@ export default function BillingPage() {
                 {paginatedInvoices.map((inv) => {
                   const remaining = Math.max(0, Number(inv.totalAmount) - Number(inv.paidAmount));
                   const canSelect = inv.status !== 'PAID' && inv.status !== 'VOID';
+                  const live = liveSessions.lookupSession(inv.customer.pppoeUsername, inv.customer.router.id);
                   return (
                     <tr key={inv.id}>
                       <td style={{ textAlign: 'center' }}>
@@ -728,6 +792,9 @@ export default function BillingPage() {
                             {inv.customer.status}
                           </span>
                         </div>
+                      </td>
+                      <td>
+                        <LiveStatusBadge state={live.state} session={live.session} />
                       </td>
                       <td>{formatDate(inv.dueDate)}</td>
                       <td>

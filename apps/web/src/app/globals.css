@@ -488,6 +488,27 @@ textarea {
   color: var(--text-secondary);
 }
 
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.live-dot-online {
+  background: hsl(154, 72%, 40%);
+  box-shadow: 0 0 0 2px hsla(154, 72%, 40%, 0.22);
+}
+
+.live-dot-offline {
+  background: hsl(354, 72%, 50%);
+}
+
+.live-dot-warn {
+  background: hsl(34, 90%, 44%);
+}
+
 /* === Tables === */
 .table-wrap {
   width: 100%;

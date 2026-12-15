@@ -97,7 +97,7 @@ router.get('/', async (req, res, next) => {
             pppoeUsername: true,
             status: true,
             package: { select: { name: true, bandwidthLabel: true } },
-            router: { select: { name: true, areaPop: true } },
+            router: { select: { id: true, name: true, areaPop: true } },
           },
         },
         payments: {

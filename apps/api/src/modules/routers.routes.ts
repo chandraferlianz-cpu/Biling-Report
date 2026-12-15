@@ -46,6 +46,108 @@ router.get('/', async (_req, res, next) => {
   }
 });
 
+interface LiveSessionInfo {
+  online: true;
+  routerId: string;
+  routerName: string;
+  address: string;
+  uptime: string;
+  callerId?: string;
+  isIsolirPool: boolean;
+}
+
+interface LiveSessionsResponse {
+  fetchedAt: string;
+  totalOnline: number;
+  routers: Array<{
+    routerId: string;
+    routerName: string;
+    reachable: boolean;
+    activeCount: number;
+    error?: string;
+  }>;
+  sessionsByKey: Record<string, LiveSessionInfo>;
+  sessionsByUsername: Record<string, LiveSessionInfo>;
+}
+
+let liveSessionsCache: { expiresAt: number; data: LiveSessionsResponse } | null = null;
+
+// Status live PPPoE dari semua router MikroTik aktif (cache 10 detik, ?fresh=1 untuk tarik langsung)
+router.get('/live-sessions', async (req, res, next) => {
+  try {
+    const forceFresh = req.query.fresh === '1' || req.query.fresh === 'true';
+    const now = Date.now();
+    if (!forceFresh && liveSessionsCache && liveSessionsCache.expiresAt > now) {
+      res.json(liveSessionsCache.data);
+      return;
+    }
+
+    const activeRouters = await prisma.router.findMany({
+      where: { isActive: true },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    const sessionsByKey: Record<string, LiveSessionInfo> = {};
+    const sessionsByUsername: Record<string, LiveSessionInfo> = {};
+    let totalOnline = 0;
+
+    const routerResults = await Promise.all(
+      activeRouters.map(async (r) => {
+        try {
+          const adapter = createMikrotikAdapter(r);
+          const sessions = await adapter.listActiveSessions();
+          for (const s of sessions) {
+            if (!s.name) continue;
+            const info: LiveSessionInfo = {
+              online: true,
+              routerId: r.id,
+              routerName: r.name,
+              address: s.address || '-',
+              uptime: s.uptime || '-',
+              callerId: s.callerId,
+              isIsolirPool: Boolean(s.address && s.address.startsWith('10.99.')),
+            };
+            sessionsByKey[`${r.id}:${s.name.toLowerCase()}`] = info;
+            sessionsByUsername[s.name.toLowerCase()] = info;
+          }
+          totalOnline += sessions.length;
+          return {
+            routerId: r.id,
+            routerName: r.name,
+            reachable: true,
+            activeCount: sessions.length,
+          };
+        } catch (err) {
+          return {
+            routerId: r.id,
+            routerName: r.name,
+            reachable: false,
+            activeCount: 0,
+            error: err instanceof Error ? err.message : 'Router tidak dapat dihubungi',
+          };
+        }
+      }),
+    );
+
+    const payload: LiveSessionsResponse = {
+      fetchedAt: new Date().toISOString(),
+      totalOnline,
+      routers: routerResults,
+      sessionsByKey,
+      sessionsByUsername,
+    };
+
+    liveSessionsCache = {
+      expiresAt: now + 10_000,
+      data: payload,
+    };
+
+    res.json(payload);
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/', requireRoles('OWNER', 'ADMIN', 'TECHNICIAN'), async (req, res, next) => {
   try {
     const body = createRouterSchema.parse(req.body);
