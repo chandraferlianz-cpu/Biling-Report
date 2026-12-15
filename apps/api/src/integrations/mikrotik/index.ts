@@ -527,18 +527,111 @@ export async function importSecretsFromMikrotik(routerId: string, defaultPackage
   });
 }
 
+function isInfrastructureOrSystemProfile(profileName: string, isolirProfiles: Set<string>): boolean {
+  const lower = profileName.trim().toLowerCase();
+  if (!lower) return true;
+  if (isolirProfiles.has(lower)) return true;
+  if (
+    lower === 'default' ||
+    lower === 'default-encryption' ||
+    lower.includes('l2tp') ||
+    lower.includes('sstp') ||
+    lower.includes('ovpn') ||
+    lower.includes('pptp') ||
+    lower.startsWith('pppoe-vlan')
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export async function pullSyncAllRouters(options: PullSyncOptions = {}) {
   const routers = await prisma.router.findMany({
     where: { isActive: true },
     orderBy: { createdAt: 'asc' },
   });
 
+  const isolirProfiles = new Set(routers.map((r) => r.isolirProfile.toLowerCase()));
+  const liveProfileMap = new Map<string, { name: string; rateLimit?: string; routerName: string }>();
+  let allRoutersReachable = routers.length > 0;
+
+  // Fase 1: Tarik daftar /ppp/profile asli dari seluruh router aktif & pastikan semua profile harga/GRATIS/ADMIN ada di tabel packages
+  for (const r of routers) {
+    try {
+      const profiles = await createMikrotikAdapter(r).listProfiles();
+      for (const p of profiles) {
+        if (!p.name || isInfrastructureOrSystemProfile(p.name, isolirProfiles)) continue;
+        const key = p.name.trim().toLowerCase();
+        if (!liveProfileMap.has(key)) {
+          liveProfileMap.set(key, { name: p.name.trim(), rateLimit: p.rateLimit, routerName: r.name });
+        }
+      }
+    } catch {
+      allRoutersReachable = false;
+    }
+  }
+
+  const existingPackages = await prisma.package.findMany();
+  const pkgByProfile = new Map(existingPackages.map((p) => [p.mikrotikProfile.toLowerCase(), p]));
+
+  for (const [key, prof] of liveProfileMap.entries()) {
+    const parsedPrice = parsePriceFromPackageName(prof.name);
+    if (parsedPrice === null) continue;
+
+    const bwLabel = prof.rateLimit ? prof.rateLimit.split(' ')[0] : prof.name;
+    const existing = pkgByProfile.get(key);
+    if (existing) {
+      const patch: Record<string, unknown> = {};
+      if (!existing.isActive) patch.isActive = true;
+      if (Number(existing.price) !== parsedPrice) patch.price = parsedPrice;
+      if (
+        prof.rateLimit &&
+        existing.bandwidthLabel.toLowerCase() === existing.mikrotikProfile.toLowerCase()
+      ) {
+        patch.bandwidthLabel = bwLabel;
+      }
+      if (Object.keys(patch).length > 0) {
+        await prisma.package.update({ where: { id: existing.id }, data: patch });
+      }
+    } else {
+      const rawCode =
+        prof.name
+          .toUpperCase()
+          .replace(/[^A-Z0-9]+/g, '-')
+          .replace(/^-|-$/g, '')
+          .slice(0, 24) || `PKG-${parsedPrice}`;
+      const existingByCode = await prisma.package.findUnique({ where: { code: rawCode } });
+      if (!existingByCode) {
+        const friendlyName =
+          key === 'admin'
+            ? 'Internal / Admin'
+            : /^paket\s/i.test(prof.name)
+              ? prof.name
+              : `Paket ${prof.name.toUpperCase()}`;
+        const created = await prisma.package.create({
+          data: {
+            code: rawCode,
+            name: friendlyName,
+            bandwidthLabel: bwLabel,
+            mikrotikProfile: prof.name,
+            price: parsedPrice,
+            taxPercent: 0,
+            description: `Disinkronkan dari profile MikroTik (${prof.routerName})`,
+          },
+        });
+        pkgByProfile.set(key, created);
+      }
+    }
+  }
+
+  // Fase 2: Tarik seluruh PPPoE secret & perbarui pelanggan dari tiap router
   const results = [];
   for (const r of routers) {
     try {
       const summary = await pullSyncSecretsFromMikrotik(r.id, options);
       results.push({ ok: true, ...summary });
     } catch (err) {
+      allRoutersReachable = false;
       const error = err instanceof Error ? err.message : 'Gagal sinkronisasi router';
       await recordSyncLog({
         routerId: r.id,
@@ -554,5 +647,35 @@ export async function pullSyncAllRouters(options: PullSyncOptions = {}) {
       });
     }
   }
+
+  // Fase 3: Bersihkan paket lama di DB yang sudah tidak ada di MikroTik mana pun (aman hanya jika semua router online)
+  if (allRoutersReachable && liveProfileMap.size > 0) {
+    const allPkgsNow = await prisma.package.findMany({
+      include: { _count: { select: { customers: true } } },
+    });
+    const livePkgs = allPkgsNow.filter((p) => liveProfileMap.has(p.mikrotikProfile.toLowerCase()));
+    const obsoletePkgs = allPkgsNow.filter((p) => !liveProfileMap.has(p.mikrotikProfile.toLowerCase()));
+
+    for (const oldPkg of obsoletePkgs) {
+      if (oldPkg._count.customers === 0) {
+        await prisma.package.delete({ where: { id: oldPkg.id } });
+        continue;
+      }
+
+      // Pindahkan sisa pelanggan (mis. yang TERMINATED atau sedang ISOLIR dari profile lama) ke paket aktif berharga sama
+      const samePriceLive = livePkgs.find(
+        (lp) => Number(lp.price) === Number(oldPkg.price) && lp.mikrotikProfile.toLowerCase() !== 'admin',
+      ) ?? livePkgs.find((lp) => Number(lp.price) === Number(oldPkg.price));
+
+      if (samePriceLive) {
+        await prisma.customer.updateMany({
+          where: { packageId: oldPkg.id },
+          data: { packageId: samePriceLive.id },
+        });
+        await prisma.package.delete({ where: { id: oldPkg.id } });
+      }
+    }
+  }
+
   return results;
 }
