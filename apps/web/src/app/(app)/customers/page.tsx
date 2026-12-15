@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, RefreshCw, ShieldAlert, ShieldCheck, Search, Package as PackageIcon } from 'lucide-react';
+import { Plus, RefreshCw, ShieldAlert, ShieldCheck, Search, Package as PackageIcon, Pencil } from 'lucide-react';
 import { apiFetch, formatDateTime, formatRupiah } from '@/lib/api';
 import { Modal } from '@/components/Modal';
 import { Pagination } from '@/components/Pagination';
@@ -28,12 +28,13 @@ interface CustomerItem {
   id: string;
   customerCode: string;
   fullName: string;
+  nik?: string | null;
   phoneWa: string;
   address: string;
-  odpInfo?: string;
+  odpInfo?: string | null;
   pppoeUsername: string;
   pppoePassword: string;
-  mikrotikSecretId?: string;
+  mikrotikSecretId?: string | null;
   billingDay: number;
   graceDays: number;
   status: 'ACTIVE' | 'ISOLATED' | 'SUSPENDED' | 'TERMINATED';
@@ -49,6 +50,7 @@ export default function CustomersPage() {
   const [packages, setPackages] = useState<PackageItem[]>([]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [routerFilter, setRouterFilter] = useState('ALL');
   const [liveFilter, setLiveFilter] = useState<'ALL' | 'ONLINE' | 'OFFLINE'>('ALL');
   const [custPage, setCustPage] = useState(1);
   const [custPageSize, setCustPageSize] = useState(20);
@@ -78,10 +80,12 @@ export default function CustomersPage() {
 
   const [openAddCustomer, setOpenAddCustomer] = useState(false);
   const [openAddPackage, setOpenAddPackage] = useState(false);
+  const [editingCustomer, setEditingCustomer] = useState<CustomerItem | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const [form, setForm] = useState({
     fullName: '',
+    nik: '',
     phoneWa: '',
     address: '',
     odpInfo: '',
@@ -91,6 +95,22 @@ export default function CustomersPage() {
     pppoePassword: '',
     billingDay: 10,
     graceDays: 3,
+    syncToMikrotik: true,
+  });
+
+  const [editForm, setEditForm] = useState({
+    fullName: '',
+    nik: '',
+    phoneWa: '',
+    address: '',
+    odpInfo: '',
+    routerId: '',
+    packageId: '',
+    pppoeUsername: '',
+    pppoePassword: '',
+    billingDay: 10,
+    graceDays: 3,
+    status: 'ACTIVE' as CustomerItem['status'],
     syncToMikrotik: true,
   });
 
@@ -110,6 +130,7 @@ export default function CustomersPage() {
       const qs = new URLSearchParams();
       if (search.trim()) qs.set('search', search.trim());
       if (statusFilter !== 'ALL') qs.set('status', statusFilter);
+      if (routerFilter !== 'ALL') qs.set('routerId', routerFilter);
 
       const [custs, rts, pkgs] = await Promise.all([
         apiFetch<CustomerItem[]>(`/customers?${qs.toString()}`),
@@ -137,7 +158,58 @@ export default function CustomersPage() {
   useEffect(() => {
     loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statusFilter]);
+  }, [statusFilter, routerFilter]);
+
+  function openEditModal(c: CustomerItem) {
+    setEditingCustomer(c);
+    setEditForm({
+      fullName: c.fullName,
+      nik: c.nik || '',
+      phoneWa: c.phoneWa,
+      address: c.address,
+      odpInfo: c.odpInfo || '',
+      routerId: c.router.id,
+      packageId: c.package.id,
+      pppoeUsername: c.pppoeUsername,
+      pppoePassword: c.pppoePassword,
+      billingDay: c.billingDay,
+      graceDays: c.graceDays,
+      status: c.status,
+      syncToMikrotik: true,
+    });
+  }
+
+  async function handleUpdateCustomer(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingCustomer) return;
+    setBusyId('edit-cust');
+    setBanner(null);
+    try {
+      const res = await apiFetch<{ customer: CustomerItem; mikrotikSync?: { ok: boolean; error?: string } | null }>(
+        `/customers/${editingCustomer.id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(editForm),
+        },
+      );
+      setEditingCustomer(null);
+      setBanner({
+        type: 'success',
+        text: `Data pelanggan ${res.customer.fullName} (${res.customer.customerCode}) berhasil diperbarui.${
+          res.mikrotikSync
+            ? res.mikrotikSync.ok
+              ? ' Secret PPPoE tersinkron ke MikroTik.'
+              : ` Peringatan sync MikroTik: ${res.mikrotikSync.error}`
+            : ''
+        }`,
+      });
+      await loadAll();
+    } catch (err) {
+      setBanner({ type: 'danger', text: err instanceof Error ? err.message : 'Gagal memperbarui data pelanggan' });
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   async function handleCreateCustomer(e: React.FormEvent) {
     e.preventDefault();
@@ -155,6 +227,7 @@ export default function CustomersPage() {
       setForm((prev) => ({
         ...prev,
         fullName: '',
+        nik: '',
         phoneWa: '',
         address: '',
         odpInfo: '',
@@ -298,7 +371,7 @@ export default function CustomersPage() {
                 <input
                   className="input"
                   style={{ width: '100%', paddingLeft: 34 }}
-                  placeholder="Cari nama, ID, username PPPoE, no WA..."
+                  placeholder="Cari nama, NIK, ID, username PPPoE, no WA..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
@@ -312,6 +385,19 @@ export default function CustomersPage() {
                 <option value="ACTIVE">Aktif</option>
                 <option value="ISOLATED">Terisolir</option>
                 <option value="SUSPENDED">Suspended</option>
+                <option value="TERMINATED">Terminated</option>
+              </select>
+              <select
+                className="select"
+                value={routerFilter}
+                onChange={(e) => setRouterFilter(e.target.value)}
+              >
+                <option value="ALL">Semua Router / POP</option>
+                {routers.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
               </select>
               <select
                 className="select"
@@ -362,12 +448,13 @@ export default function CustomersPage() {
               <thead>
                 <tr>
                   <th>Pelanggan</th>
+                  <th>NIK (KTP)</th>
                   <th>PPPoE & Router</th>
                   <th>Koneksi Live</th>
                   <th>Paket / Profile</th>
                   <th>Jatuh Tempo</th>
                   <th>Status</th>
-                  <th style={{ textAlign: 'right' }}>Aksi MikroTik</th>
+                  <th style={{ textAlign: 'right' }}>Aksi</th>
                 </tr>
               </thead>
               <tbody>
@@ -386,6 +473,9 @@ export default function CustomersPage() {
                         {c.address} {c.odpInfo ? `(${c.odpInfo})` : ''}
                       </div>
                     </td>
+                    <td className="mono" style={{ fontSize: 12, color: c.nik ? 'var(--text-primary)' : 'var(--text-muted)' }}>
+                      {c.nik || '-'}
+                    </td>
                     <td>
                       <div className="mono" style={{ fontWeight: 600 }}>{c.pppoeUsername}</div>
                       <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
@@ -398,7 +488,7 @@ export default function CustomersPage() {
                     <td>
                       <div style={{ fontWeight: 600 }}>{c.package.name}</div>
                       <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                        {formatRupiah(c.package.price)} • profile: {c.package.mikrotikProfile}
+                        {formatRupiah(c.package.price)}
                       </div>
                     </td>
                     <td>
@@ -421,7 +511,16 @@ export default function CustomersPage() {
                       </span>
                     </td>
                     <td style={{ textAlign: 'right' }}>
-                      <div style={{ display: 'inline-flex', gap: 6 }}>
+                      <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => openEditModal(c)}
+                          title="Edit data pelanggan (Nama, NIK, WA, Alamat, Paket, PPPoE)"
+                        >
+                          <Pencil size={13} />
+                          Edit
+                        </button>
                         {c.status === 'ISOLATED' ? (
                           <button
                             type="button"
@@ -460,7 +559,7 @@ export default function CustomersPage() {
                 })}
                 {!loading && visibleCustomers.length === 0 && (
                   <tr>
-                    <td colSpan={7} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    <td colSpan={8} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
                       Tidak ada pelanggan ditemukan.
                     </td>
                   </tr>
@@ -530,6 +629,16 @@ export default function CustomersPage() {
               />
             </div>
             <div className="field">
+              <label>NIK (KTP) — Opsional</label>
+              <input
+                className="input mono"
+                maxLength={32}
+                value={form.nik}
+                onChange={(e) => setForm({ ...form, nik: e.target.value })}
+                placeholder="3524xxxxxxxxxxxx"
+              />
+            </div>
+            <div className="field">
               <label>Nomor WhatsApp</label>
               <input
                 className="input"
@@ -537,6 +646,15 @@ export default function CustomersPage() {
                 value={form.phoneWa}
                 onChange={(e) => setForm({ ...form, phoneWa: e.target.value })}
                 placeholder="0812xxxxxxxx"
+              />
+            </div>
+            <div className="field">
+              <label>Info ODP / Tiang (Opsional)</label>
+              <input
+                className="input"
+                value={form.odpInfo}
+                onChange={(e) => setForm({ ...form, odpInfo: e.target.value })}
+                placeholder="ODP-UTR-05 Port 3"
               />
             </div>
             <div className="field full">
@@ -621,15 +739,6 @@ export default function CustomersPage() {
                 onChange={(e) => setForm({ ...form, graceDays: Number(e.target.value) })}
               />
             </div>
-            <div className="field full">
-              <label>Info ODP / Tiang (Opsional)</label>
-              <input
-                className="input"
-                value={form.odpInfo}
-                onChange={(e) => setForm({ ...form, odpInfo: e.target.value })}
-                placeholder="ODP-UTR-05 Port 3"
-              />
-            </div>
           </div>
 
           <div style={{ marginTop: 18, display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
@@ -641,6 +750,167 @@ export default function CustomersPage() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(editingCustomer)}
+        title={`Edit Data Pelanggan — ${editingCustomer?.customerCode || ''}`}
+        onClose={() => setEditingCustomer(null)}
+        maxWidth={620}
+      >
+        {editingCustomer && (
+          <form onSubmit={handleUpdateCustomer}>
+            <div className="form-grid">
+              <div className="field">
+                <label>Nama Lengkap</label>
+                <input
+                  className="input"
+                  required
+                  value={editForm.fullName}
+                  onChange={(e) => setEditForm({ ...editForm, fullName: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label>NIK (KTP)</label>
+                <input
+                  className="input mono"
+                  maxLength={32}
+                  value={editForm.nik}
+                  onChange={(e) => setEditForm({ ...editForm, nik: e.target.value })}
+                  placeholder="3524xxxxxxxxxxxx"
+                />
+              </div>
+              <div className="field">
+                <label>Nomor WhatsApp</label>
+                <input
+                  className="input"
+                  required
+                  value={editForm.phoneWa}
+                  onChange={(e) => setEditForm({ ...editForm, phoneWa: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label>Info ODP / Tiang (Opsional)</label>
+                <input
+                  className="input"
+                  value={editForm.odpInfo}
+                  onChange={(e) => setEditForm({ ...editForm, odpInfo: e.target.value })}
+                />
+              </div>
+              <div className="field full">
+                <label>Alamat Pemasangan</label>
+                <input
+                  className="input"
+                  required
+                  value={editForm.address}
+                  onChange={(e) => setEditForm({ ...editForm, address: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label>Router MikroTik (POP)</label>
+                <select
+                  className="select"
+                  required
+                  value={editForm.routerId}
+                  onChange={(e) => setEditForm({ ...editForm, routerId: e.target.value })}
+                >
+                  {routers.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name} ({r.areaPop})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Paket Internet</label>
+                <select
+                  className="select"
+                  required
+                  value={editForm.packageId}
+                  onChange={(e) => setEditForm({ ...editForm, packageId: e.target.value })}
+                >
+                  {packages.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} — {formatRupiah(p.price)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Username PPPoE</label>
+                <input
+                  className="input mono"
+                  required
+                  value={editForm.pppoeUsername}
+                  onChange={(e) => setEditForm({ ...editForm, pppoeUsername: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label>Password PPPoE</label>
+                <input
+                  className="input mono"
+                  required
+                  value={editForm.pppoePassword}
+                  onChange={(e) => setEditForm({ ...editForm, pppoePassword: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label>Tgl Jatuh Tempo (1-28)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={28}
+                  className="input"
+                  value={editForm.billingDay}
+                  onChange={(e) => setEditForm({ ...editForm, billingDay: Number(e.target.value) })}
+                />
+              </div>
+              <div className="field">
+                <label>Masa Tenggang Isolir (Hari)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={30}
+                  className="input"
+                  value={editForm.graceDays}
+                  onChange={(e) => setEditForm({ ...editForm, graceDays: Number(e.target.value) })}
+                />
+              </div>
+              <div className="field full">
+                <label>Status Pelanggan</label>
+                <select
+                  className="select"
+                  value={editForm.status}
+                  onChange={(e) => setEditForm({ ...editForm, status: e.target.value as CustomerItem['status'] })}
+                >
+                  <option value="ACTIVE">ACTIVE</option>
+                  <option value="ISOLATED">ISOLATED</option>
+                  <option value="SUSPENDED">SUSPENDED</option>
+                  <option value="TERMINATED">TERMINATED</option>
+                </select>
+              </div>
+              <div className="field full">
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={editForm.syncToMikrotik}
+                    onChange={(e) => setEditForm({ ...editForm, syncToMikrotik: e.target.checked })}
+                  />
+                  Sinkronkan perubahan (PPPoE / Paket / Status) ke MikroTik
+                </label>
+              </div>
+            </div>
+
+            <div style={{ marginTop: 18, display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <button type="button" className="btn btn-secondary" onClick={() => setEditingCustomer(null)}>
+                Batal
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={busyId === 'edit-cust'} id="btn-save-edit-customer">
+                {busyId === 'edit-cust' ? 'Menyimpan...' : 'Simpan Perubahan'}
+              </button>
+            </div>
+          </form>
+        )}
       </Modal>
 
       <Modal

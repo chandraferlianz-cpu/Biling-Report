@@ -14,9 +14,10 @@ router.use(requireAuth);
 
 const createCustomerSchema = z.object({
   fullName: z.string().min(2),
+  nik: z.string().trim().max(32).optional().nullable(),
   phoneWa: z.string().min(8),
   address: z.string().min(3),
-  odpInfo: z.string().optional(),
+  odpInfo: z.string().trim().optional().nullable(),
   routerId: z.string().uuid(),
   packageId: z.string().uuid(),
   pppoeUsername: z.string().min(3),
@@ -29,6 +30,16 @@ const createCustomerSchema = z.object({
 const updateCustomerSchema = createCustomerSchema.partial().extend({
   status: z.enum(['ACTIVE', 'ISOLATED', 'SUSPENDED', 'TERMINATED']).optional(),
 });
+
+async function getNextCustomerCode(): Promise<string> {
+  const rows = await prisma.customer.findMany({ select: { customerCode: true } });
+  let maxSeq = 0;
+  for (const r of rows) {
+    const m = /(\d+)$/.exec(r.customerCode);
+    if (m) maxSeq = Math.max(maxSeq, Number(m[1]));
+  }
+  return `CUST-${String(maxSeq + 1).padStart(4, '0')}`;
+}
 
 router.get('/', async (req, res, next) => {
   try {
@@ -44,6 +55,7 @@ router.get('/', async (req, res, next) => {
           ? {
               OR: [
                 { fullName: { contains: search, mode: 'insensitive' } },
+                { nik: { contains: search, mode: 'insensitive' } },
                 { customerCode: { contains: search, mode: 'insensitive' } },
                 { pppoeUsername: { contains: search, mode: 'insensitive' } },
                 { phoneWa: { contains: search, mode: 'insensitive' } },
@@ -72,16 +84,16 @@ router.get('/', async (req, res, next) => {
 router.post('/', requireRoles('OWNER', 'ADMIN', 'TECHNICIAN'), async (req, res, next) => {
   try {
     const body = createCustomerSchema.parse(req.body);
-    const count = await prisma.customer.count();
-    const customerCode = `CUST-${String(count + 1).padStart(4, '0')}`;
+    const customerCode = await getNextCustomerCode();
 
     const created = await prisma.customer.create({
       data: {
         customerCode,
         fullName: body.fullName,
+        nik: body.nik ? body.nik.trim() : null,
         phoneWa: body.phoneWa,
         address: body.address,
-        odpInfo: body.odpInfo,
+        odpInfo: body.odpInfo ? body.odpInfo.trim() : null,
         routerId: body.routerId,
         packageId: body.packageId,
         pppoeUsername: body.pppoeUsername,
@@ -110,7 +122,12 @@ router.patch('/:id', requireRoles('OWNER', 'ADMIN', 'TECHNICIAN'), async (req, r
   try {
     const id = String(req.params.id);
     const body = updateCustomerSchema.parse(req.body);
-    const { syncToMikrotik = true, ...updateData } = body;
+    const { syncToMikrotik = true, ...rawUpdate } = body;
+    const updateData = {
+      ...rawUpdate,
+      ...(rawUpdate.nik !== undefined ? { nik: rawUpdate.nik ? rawUpdate.nik.trim() : null } : {}),
+      ...(rawUpdate.odpInfo !== undefined ? { odpInfo: rawUpdate.odpInfo ? rawUpdate.odpInfo.trim() : null } : {}),
+    };
 
     const updated = await prisma.customer.update({
       where: { id },

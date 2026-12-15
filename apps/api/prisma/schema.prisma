@@ -150,6 +150,7 @@ model Customer {
   id               String         @id @default(uuid())
   customerCode     String         @unique @map("customer_code")
   fullName         String         @map("full_name")
+  nik              String?        @map("nik")
   phoneWa          String         @map("phone_wa")
   address          String
   odpInfo          String?        @map("odp_info")
