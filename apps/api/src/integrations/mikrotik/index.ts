@@ -248,22 +248,69 @@ export async function unisolateCustomerOnMikrotik(customerId: string) {
   }
 }
 
-export async function importSecretsFromMikrotik(routerId: string, defaultPackageId: string) {
+async function getNextCustomerSequence(): Promise<number> {
+  const existing = await prisma.customer.findMany({
+    select: { customerCode: true },
+  });
+  let maxSeq = 0;
+  for (const row of existing) {
+    const match = row.customerCode.match(/(\d+)$/);
+    if (match) {
+      const n = Number(match[1]);
+      if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+    }
+  }
+  return maxSeq + 1;
+}
+
+export interface PullSyncOptions {
+  defaultPackageId?: string;
+  updateExisting?: boolean;
+  markMissingTerminated?: boolean;
+}
+
+export async function pullSyncSecretsFromMikrotik(
+  routerId: string,
+  options: PullSyncOptions = {},
+) {
+  const updateExisting = options.updateExisting ?? true;
+  const markMissingTerminated = options.markMissingTerminated ?? true;
+
   const router = await prisma.router.findUniqueOrThrow({ where: { id: routerId } });
-  const fallbackPkg = await prisma.package.findUniqueOrThrow({ where: { id: defaultPackageId } });
-  const allPackages = await prisma.package.findMany();
+  const allPackages = await prisma.package.findMany({ orderBy: { price: 'asc' } });
+  if (allPackages.length === 0) {
+    throw new Error('Belum ada paket internet di database. Tambahkan minimal 1 paket terlebih dahulu.');
+  }
+
+  const fallbackPkg = options.defaultPackageId
+    ? allPackages.find((p) => p.id === options.defaultPackageId) ?? allPackages[0]
+    : allPackages[0];
   const pkgByProfile = new Map(allPackages.map((p) => [p.mikrotikProfile.toLowerCase(), p]));
 
   const adapter = createMikrotikAdapter(router);
   const secrets = await adapter.listSecrets();
-  const existingCount = await prisma.customer.count();
 
+  let nextSeq = await getNextCustomerSequence();
   let imported = 0;
-  let skipped = 0;
+  let updated = 0;
+  let unchanged = 0;
+  let markedTerminated = 0;
   const importedUsernames: string[] = [];
+  const updatedUsernames: string[] = [];
+  const terminatedUsernames: string[] = [];
+  const seenUsernames = new Set<string>();
 
   for (const secret of secrets) {
     if (!secret.name) continue;
+    seenUsernames.add(secret.name);
+
+    const isIsolirProfile =
+      secret.profile.toLowerCase() === router.isolirProfile.toLowerCase();
+    const targetStatus = secret.disabled || isIsolirProfile ? 'ISOLATED' : 'ACTIVE';
+    const matchedPkg = !isIsolirProfile
+      ? pkgByProfile.get(secret.profile.toLowerCase())
+      : undefined;
+
     const exists = await prisma.customer.findUnique({
       where: {
         routerId_pppoeUsername: {
@@ -272,45 +319,165 @@ export async function importSecretsFromMikrotik(routerId: string, defaultPackage
         },
       },
     });
+
     if (exists) {
-      if (!exists.mikrotikSecretId && secret.id) {
+      if (!updateExisting) {
+        if (!exists.mikrotikSecretId && secret.id) {
+          await prisma.customer.update({
+            where: { id: exists.id },
+            data: { mikrotikSecretId: secret.id },
+          });
+        }
+        unchanged += 1;
+        continue;
+      }
+
+      const patch: Record<string, unknown> = {};
+      if (secret.id && exists.mikrotikSecretId !== secret.id) {
+        patch.mikrotikSecretId = secret.id;
+      }
+      if (secret.password && exists.pppoePassword !== secret.password) {
+        patch.pppoePassword = secret.password;
+      }
+      if (matchedPkg && exists.packageId !== matchedPkg.id) {
+        patch.packageId = matchedPkg.id;
+      }
+      if (exists.status !== targetStatus) {
+        patch.status = targetStatus;
+      }
+      if (
+        secret.comment &&
+        secret.comment.trim() &&
+        exists.fullName === exists.pppoeUsername
+      ) {
+        patch.fullName = secret.comment.trim();
+      }
+
+      if (Object.keys(patch).length > 0) {
         await prisma.customer.update({
           where: { id: exists.id },
-          data: { mikrotikSecretId: secret.id },
+          data: patch,
         });
+        updated += 1;
+        updatedUsernames.push(secret.name);
+      } else {
+        unchanged += 1;
       }
-      skipped += 1;
       continue;
     }
 
-    const matchedPkg = pkgByProfile.get(secret.profile.toLowerCase()) ?? fallbackPkg;
-    const seq = existingCount + imported + 1;
-    const customerCode = `CUST-${String(seq).padStart(4, '0')}`;
+    const customerCode = `CUST-${String(nextSeq).padStart(4, '0')}`;
+    nextSeq += 1;
 
     await prisma.customer.create({
       data: {
         customerCode,
-        fullName: secret.comment || secret.name,
+        fullName: secret.comment?.trim() || secret.name,
         phoneWa: '081200000000',
         address: `Imported dari ${router.name} (${router.areaPop})`,
         routerId: router.id,
-        packageId: matchedPkg.id,
+        packageId: (matchedPkg ?? fallbackPkg).id,
         pppoeUsername: secret.name,
         pppoePassword: secret.password || 'pppoe123',
         mikrotikSecretId: secret.id,
-        status: secret.disabled || secret.profile === router.isolirProfile ? 'ISOLATED' : 'ACTIVE',
+        status: targetStatus,
       },
     });
     imported += 1;
     importedUsernames.push(secret.name);
   }
 
+  // Tandai pelanggan di DB yang secret-nya sudah dihapus di MikroTik sebagai TERMINATED
+  if (markMissingTerminated) {
+    const dbCustomers = await prisma.customer.findMany({
+      where: {
+        routerId: router.id,
+        status: { not: 'TERMINATED' },
+      },
+      select: { id: true, pppoeUsername: true },
+    });
+
+    for (const c of dbCustomers) {
+      if (!seenUsernames.has(c.pppoeUsername)) {
+        await prisma.customer.update({
+          where: { id: c.id },
+          data: { status: 'TERMINATED' },
+        });
+        markedTerminated += 1;
+        terminatedUsernames.push(c.pppoeUsername);
+      }
+    }
+  }
+
+  await prisma.router.update({
+    where: { id: router.id },
+    data: { lastSeenAt: new Date(), lastStatus: 'ONLINE' },
+  });
+
+  const summary = {
+    routerId: router.id,
+    routerName: router.name,
+    totalFound: secrets.length,
+    imported,
+    updated,
+    unchanged,
+    skipped: unchanged,
+    markedTerminated,
+    importedUsernames,
+    updatedUsernames,
+    terminatedUsernames,
+  };
+
   await recordSyncLog({
     routerId: router.id,
     action: 'PULL_SYNC',
     status: 'SUCCESS',
-    payload: { totalFound: secrets.length, imported, skipped, importedUsernames },
+    payload: {
+      totalFound: secrets.length,
+      imported,
+      updated,
+      unchanged,
+      markedTerminated,
+    },
   });
 
-  return { totalFound: secrets.length, imported, skipped, importedUsernames };
+  return summary;
+}
+
+export async function importSecretsFromMikrotik(routerId: string, defaultPackageId?: string) {
+  return pullSyncSecretsFromMikrotik(routerId, {
+    defaultPackageId,
+    updateExisting: true,
+    markMissingTerminated: true,
+  });
+}
+
+export async function pullSyncAllRouters(options: PullSyncOptions = {}) {
+  const routers = await prisma.router.findMany({
+    where: { isActive: true },
+    orderBy: { createdAt: 'asc' },
+  });
+
+  const results = [];
+  for (const r of routers) {
+    try {
+      const summary = await pullSyncSecretsFromMikrotik(r.id, options);
+      results.push({ ok: true, ...summary });
+    } catch (err) {
+      const error = err instanceof Error ? err.message : 'Gagal sinkronisasi router';
+      await recordSyncLog({
+        routerId: r.id,
+        action: 'PULL_SYNC',
+        status: 'FAILED',
+        errorMessage: error,
+      });
+      results.push({
+        ok: false,
+        routerId: r.id,
+        routerName: r.name,
+        error,
+      });
+    }
+  }
+  return results;
 }

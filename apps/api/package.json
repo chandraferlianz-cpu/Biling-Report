@@ -9,7 +9,8 @@
     "db:generate": "prisma generate",
     "db:push": "node -e \"require('dotenv').config({path:'../../.env'}); require('child_process').execSync('npx prisma db push',{stdio:'inherit'})\"",
     "db:migrate": "node -e \"require('dotenv').config({path:'../../.env'}); require('child_process').execSync('npx prisma migrate dev',{stdio:'inherit'})\"",
-    "db:seed": "node -e \"require('dotenv').config({path:'../../.env'}); require('child_process').execSync('npx tsx prisma/seed.ts',{stdio:'inherit'})\""
+    "db:seed": "node -e \"require('dotenv').config({path:'../../.env'}); require('child_process').execSync('npx tsx prisma/seed.ts',{stdio:'inherit'})\"",
+    "mikrotik:sync": "node -e \"require('dotenv').config({path:'../../.env'}); require('child_process').execSync('npx tsx src/scripts/sync-mikrotik.ts',{stdio:'inherit'})\""
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",

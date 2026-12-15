@@ -165,24 +165,71 @@ export default function MikrotikPage() {
   }
 
   async function handleImportSecrets(router: RouterItem) {
-    if (!packages[0]) return;
     setBusy(`import-${router.id}`);
     setBanner(null);
     try {
-      const res = await apiFetch<{ totalFound: number; imported: number; skipped: number }>(
-        `/routers/${router.id}/import-secrets`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ defaultPackageId: packages[0].id }),
-        },
-      );
+      const res = await apiFetch<{
+        totalFound: number;
+        imported: number;
+        updated: number;
+        unchanged: number;
+        markedTerminated: number;
+      }>(`/routers/${router.id}/pull-sync`, {
+        method: 'POST',
+        body: JSON.stringify({
+          defaultPackageId: packages[0]?.id,
+          updateExisting: true,
+          markMissingTerminated: true,
+        }),
+      });
       setBanner({
         type: 'success',
-        text: `Import dari ${router.name} selesai: ditemukan ${res.totalFound} secret PPPoE (${res.imported} baru di-import, ${res.skipped} sudah ada).`,
+        text: `Sinkronisasi ${router.name} selesai (${res.totalFound} secret): ${res.imported} baru, ${res.updated} diperbarui, ${res.unchanged} tetap, ${res.markedTerminated} ditandai TERMINATED.`,
       });
       await loadBase();
     } catch (err) {
-      setBanner({ type: 'danger', text: err instanceof Error ? err.message : 'Import secret gagal' });
+      setBanner({ type: 'danger', text: err instanceof Error ? err.message : 'Sinkronisasi secret gagal' });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleSyncAllRouters() {
+    setBusy('sync-all');
+    setBanner(null);
+    try {
+      const res = await apiFetch<{
+        results: Array<{
+          ok: boolean;
+          routerName: string;
+          totalFound?: number;
+          imported?: number;
+          updated?: number;
+          markedTerminated?: number;
+          error?: string;
+        }>;
+      }>('/routers/pull-sync-all', {
+        method: 'POST',
+        body: JSON.stringify({
+          defaultPackageId: packages[0]?.id,
+          updateExisting: true,
+          markMissingTerminated: true,
+        }),
+      });
+      const summaryText = res.results
+        .map((r) =>
+          r.ok
+            ? `${r.routerName}: +${r.imported} baru, ${r.updated} update, ${r.markedTerminated} hapus`
+            : `${r.routerName}: GAGAL (${r.error})`,
+        )
+        .join(' | ');
+      setBanner({
+        type: res.results.every((r) => r.ok) ? 'success' : 'danger',
+        text: `Sinkronisasi semua router selesai — ${summaryText}`,
+      });
+      await loadBase();
+    } catch (err) {
+      setBanner({ type: 'danger', text: err instanceof Error ? err.message : 'Sinkronisasi semua router gagal' });
     } finally {
       setBusy(null);
     }
@@ -224,10 +271,20 @@ export default function MikrotikPage() {
         <div>
           <h1 className="page-title">MikroTik RouterOS v7 & Sinkronisasi</h1>
           <p className="page-subtitle">
-            Hubungkan multi-router POP via REST API, pantau sesi PPPoE aktif real-time, import secret lama, dan audit log sync.
+            Hubungkan multi-router POP via REST API, pantau sesi PPPoE aktif real-time, perbarui secret ke database, dan audit log sync.
           </p>
         </div>
         <div className="actions-row">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={busy === 'sync-all'}
+            onClick={handleSyncAllRouters}
+            id="btn-sync-all-routers"
+          >
+            <RefreshCw size={15} />
+            {busy === 'sync-all' ? 'Menyinkronkan...' : 'Perbarui Semua dari MikroTik'}
+          </button>
           <button type="button" className="btn btn-primary" onClick={() => setOpenAdd(true)} id="btn-add-router">
             <Plus size={15} />
             Tambah Router MikroTik
@@ -306,7 +363,7 @@ export default function MikrotikPage() {
                     onClick={() => handleImportSecrets(r)}
                   >
                     <Download size={13} />
-                    Import Secret PPPoE
+                    Sync & Perbarui Secret
                   </button>
                   <button
                     type="button"

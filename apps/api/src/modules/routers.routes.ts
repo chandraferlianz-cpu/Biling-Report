@@ -6,6 +6,8 @@ import { requireAuth, requireRoles } from '../lib/auth';
 import {
   createMikrotikAdapter,
   importSecretsFromMikrotik,
+  pullSyncAllRouters,
+  pullSyncSecretsFromMikrotik,
   testRouterConnection,
 } from '../integrations/mikrotik';
 
@@ -133,9 +135,43 @@ router.post('/:id/kick', requireRoles('OWNER', 'ADMIN', 'TECHNICIAN'), async (re
   }
 });
 
+router.post('/pull-sync-all', requireRoles('OWNER', 'ADMIN', 'TECHNICIAN'), async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        defaultPackageId: z.string().uuid().optional(),
+        updateExisting: z.boolean().optional(),
+        markMissingTerminated: z.boolean().optional(),
+      })
+      .parse(req.body ?? {});
+    const results = await pullSyncAllRouters(body);
+    res.json({ results });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/pull-sync', requireRoles('OWNER', 'ADMIN', 'TECHNICIAN'), async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        defaultPackageId: z.string().uuid().optional(),
+        updateExisting: z.boolean().optional(),
+        markMissingTerminated: z.boolean().optional(),
+      })
+      .parse(req.body ?? {});
+    const result = await pullSyncSecretsFromMikrotik(String(req.params.id), body);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/:id/import-secrets', requireRoles('OWNER', 'ADMIN', 'TECHNICIAN'), async (req, res, next) => {
   try {
-    const { defaultPackageId } = z.object({ defaultPackageId: z.string().uuid() }).parse(req.body);
+    const { defaultPackageId } = z
+      .object({ defaultPackageId: z.string().uuid().optional() })
+      .parse(req.body ?? {});
     const result = await importSecretsFromMikrotik(String(req.params.id), defaultPackageId);
     res.json(result);
   } catch (err) {
