@@ -203,4 +203,13 @@ export class MikrotikSimulatorAdapter implements MikrotikAdapter {
     store.set(username, existing);
     return { kickedCount: 1 };
   }
+
+  async deleteSecret(input: {
+    secretId?: string | null;
+    name: string;
+  }): Promise<{ deleted: boolean; kickedCount: number }> {
+    const store = await this.ensureHydrated();
+    const existed = store.delete(input.name);
+    return { deleted: existed, kickedCount: existed ? 1 : 0 };
+  }
 }

@@ -244,4 +244,36 @@ export class RouterOsV7RestAdapter implements MikrotikAdapter {
     }
     return { kickedCount };
   }
+
+  async deleteSecret(input: {
+    secretId?: string | null;
+    name: string;
+  }): Promise<{ deleted: boolean; kickedCount: number }> {
+    const { kickedCount } = await this.kickActiveSession(input.name);
+    let targetId = input.secretId || undefined;
+    if (!targetId) {
+      const existing = await this.findSecretByName(input.name);
+      if (!existing) {
+        return { deleted: false, kickedCount };
+      }
+      targetId = existing.id;
+    }
+
+    try {
+      await this.request('DELETE', `/ppp/secret/${encodeURIComponent(targetId)}`);
+      return { deleted: true, kickedCount };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('(404)')) {
+        // Coba cari ulang berdasarkan username jika ID lama sudah berubah/dihapus
+        const fallback = await this.findSecretByName(input.name);
+        if (!fallback) {
+          return { deleted: false, kickedCount };
+        }
+        await this.request('DELETE', `/ppp/secret/${encodeURIComponent(fallback.id)}`);
+        return { deleted: true, kickedCount };
+      }
+      throw err;
+    }
+  }
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, RefreshCw, ShieldAlert, ShieldCheck, Search, Package as PackageIcon, Pencil } from 'lucide-react';
+import { Plus, RefreshCw, ShieldAlert, ShieldCheck, Search, Package as PackageIcon, Pencil, Trash2 } from 'lucide-react';
 import { apiFetch, formatDateTime, formatRupiah } from '@/lib/api';
 import { Modal } from '@/components/Modal';
 import { Pagination } from '@/components/Pagination';
@@ -82,6 +82,9 @@ export default function CustomersPage() {
   const [openAddPackage, setOpenAddPackage] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<CustomerItem | null>(null);
   const [editError, setEditError] = useState('');
+  const [deletingCustomer, setDeletingCustomer] = useState<CustomerItem | null>(null);
+  const [deleteFromMikrotik, setDeleteFromMikrotik] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const [form, setForm] = useState({
@@ -294,6 +297,48 @@ export default function CustomersPage() {
       await loadAll();
     } catch (err) {
       setBanner({ type: 'danger', text: err instanceof Error ? err.message : 'Aksi MikroTik gagal' });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function openDeleteModal(customer: CustomerItem) {
+    setDeleteError('');
+    setDeleteFromMikrotik(false);
+    setDeletingCustomer(customer);
+  }
+
+  async function handleDeleteCustomer() {
+    if (!deletingCustomer) return;
+    setBusyId(`delete-${deletingCustomer.id}`);
+    setDeleteError('');
+    setBanner(null);
+    try {
+      const res = await apiFetch<{
+        deleted: boolean;
+        customer: { customerCode: string; fullName: string; pppoeUsername: string };
+        deletedCounts: { invoices: number; payments: number; notifications: number };
+        mikrotikDelete?: { ok: boolean; deleted: boolean; error?: string } | null;
+      }>(`/customers/${deletingCustomer.id}?deleteFromMikrotik=${deleteFromMikrotik ? 'true' : 'false'}`, {
+        method: 'DELETE',
+      });
+
+      const mkNote = !deleteFromMikrotik
+        ? ' (data di MikroTik tidak diubah).'
+        : res.mikrotikDelete?.ok
+          ? res.mikrotikDelete.deleted
+            ? ' Secret PPPoE juga dihapus dari MikroTik.'
+            : ' Secret PPPoE memang sudah tidak ada di MikroTik.'
+          : ` Catatan MikroTik: ${res.mikrotikDelete?.error || 'gagal menghapus di MikroTik'}.`;
+
+      setBanner({
+        type: 'success',
+        text: `Pelanggan ${res.customer.fullName} (${res.customer.customerCode}) berhasil dihapus.${mkNote}`,
+      });
+      setDeletingCustomer(null);
+      await loadAll();
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Gagal menghapus pelanggan');
     } finally {
       setBusyId(null);
     }
@@ -556,6 +601,16 @@ export default function CustomersPage() {
                         >
                           <RefreshCw size={13} />
                           Sync
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          disabled={busyId === `delete-${c.id}`}
+                          onClick={() => openDeleteModal(c)}
+                          title="Hapus pelanggan dari database (opsional hapus dari MikroTik)"
+                        >
+                          <Trash2 size={13} />
+                          Hapus
                         </button>
                       </div>
                     </td>
@@ -997,6 +1052,80 @@ export default function CustomersPage() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(deletingCustomer)}
+        title={deletingCustomer ? `Hapus Pelanggan — ${deletingCustomer.fullName}` : 'Hapus Pelanggan'}
+        onClose={() => {
+          setDeletingCustomer(null);
+          setDeleteError('');
+        }}
+      >
+        {deletingCustomer && (
+          <div>
+            {deleteError && (
+              <div className="alert alert-danger" style={{ marginBottom: 14 }}>
+                {deleteError}
+              </div>
+            )}
+            <p style={{ marginBottom: 12, lineHeight: 1.5 }}>
+              Apakah Anda yakin ingin menghapus pelanggan{' '}
+              <strong>{deletingCustomer.fullName}</strong>{' '}
+              <span className="mono">({deletingCustomer.customerCode})</span> dengan username PPPoE{' '}
+              <strong className="mono">{deletingCustomer.pppoeUsername}</strong> di router{' '}
+              <strong>{deletingCustomer.router.name}</strong>?
+            </p>
+            <div className="alert alert-warning" style={{ marginBottom: 14, fontSize: 13 }}>
+              Data pelanggan beserta riwayat tagihan/notifikasi miliknya di database biling akan dihapus permanen.
+            </div>
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 13.5,
+                cursor: 'pointer',
+                padding: '10px 12px',
+                borderRadius: 8,
+                background: 'var(--bg-subtle, #f8fafc)',
+                border: '1px solid var(--border-color, #e2e8f0)',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={deleteFromMikrotik}
+                onChange={(e) => setDeleteFromMikrotik(e.target.checked)}
+              />
+              <span>
+                Hapus juga akun PPPoE <strong className="mono">{deletingCustomer.pppoeUsername}</strong> di router MikroTik (jika masih ada)
+              </span>
+            </label>
+
+            <div style={{ marginTop: 18, display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setDeletingCustomer(null);
+                  setDeleteError('');
+                }}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busyId === `delete-${deletingCustomer.id}`}
+                onClick={handleDeleteCustomer}
+                id="btn-confirm-delete-customer"
+              >
+                <Trash2 size={14} />
+                {busyId === `delete-${deletingCustomer.id}` ? 'Menghapus...' : 'Ya, Hapus Permanen'}
+              </button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

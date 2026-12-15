@@ -69,4 +69,8 @@ export interface MikrotikAdapter {
   }): Promise<PppSecret>;
   listActiveSessions(): Promise<PppActiveSession[]>;
   kickActiveSession(username: string): Promise<{ kickedCount: number }>;
+  deleteSecret(input: {
+    secretId?: string | null;
+    name: string;
+  }): Promise<{ deleted: boolean; kickedCount: number }>;
 }

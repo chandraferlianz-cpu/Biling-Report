@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { requireAuth, requireRoles } from '../lib/auth';
 import {
+  deleteCustomerSecretOnMikrotik,
   isolateCustomerOnMikrotik,
   syncCustomerToMikrotik,
   unisolateCustomerOnMikrotik,
@@ -184,6 +185,82 @@ router.post('/:id/sync', requireRoles('OWNER', 'ADMIN', 'TECHNICIAN'), async (re
     const id = String(req.params.id);
     const result = await syncCustomerToMikrotik(id, 'UPDATE_SECRET');
     res.status(result.ok ? 200 : 502).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/:id', requireRoles('OWNER', 'ADMIN'), async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const deleteFromMikrotik =
+      req.query.deleteFromMikrotik === 'true' || req.query.deleteFromMikrotik === '1';
+
+    const existing = await prisma.customer.findUnique({
+      where: { id },
+      include: { router: true },
+    });
+
+    if (!existing) {
+      res.status(404).json({ error: 'Pelanggan tidak ditemukan' });
+      return;
+    }
+
+    let mikrotikDelete: { ok: boolean; deleted: boolean; kickedSessions?: number; error?: string } | null = null;
+    if (deleteFromMikrotik) {
+      mikrotikDelete = await deleteCustomerSecretOnMikrotik(existing);
+    }
+
+    const deletedCounts = await prisma.$transaction(async (tx) => {
+      const invRows = await tx.invoice.findMany({
+        where: { customerId: id },
+        select: { id: true },
+      });
+      const invoiceIds = invRows.map((row) => row.id);
+
+      const notifDeleted = await tx.notificationLog.deleteMany({
+        where: {
+          OR: [
+            { customerId: id },
+            ...(invoiceIds.length > 0 ? [{ invoiceId: { in: invoiceIds } }] : []),
+          ],
+        },
+      });
+
+      await tx.mikrotikSyncLog.updateMany({
+        where: { customerId: id },
+        data: { customerId: null },
+      });
+
+      const paymentDeleted =
+        invoiceIds.length > 0
+          ? await tx.payment.deleteMany({ where: { invoiceId: { in: invoiceIds } } })
+          : { count: 0 };
+
+      const invoiceDeleted = await tx.invoice.deleteMany({
+        where: { customerId: id },
+      });
+
+      await tx.customer.delete({ where: { id } });
+
+      return {
+        invoices: invoiceDeleted.count,
+        payments: paymentDeleted.count,
+        notifications: notifDeleted.count,
+      };
+    });
+
+    res.json({
+      deleted: true,
+      customer: {
+        id: existing.id,
+        customerCode: existing.customerCode,
+        fullName: existing.fullName,
+        pppoeUsername: existing.pppoeUsername,
+      },
+      deletedCounts,
+      mikrotikDelete,
+    });
   } catch (err) {
     next(err);
   }

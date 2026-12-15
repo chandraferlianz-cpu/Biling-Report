@@ -249,6 +249,47 @@ export async function unisolateCustomerOnMikrotik(customerId: string) {
   }
 }
 
+export async function deleteCustomerSecretOnMikrotik(customer: {
+  id: string;
+  routerId: string;
+  pppoeUsername: string;
+  mikrotikSecretId: string | null;
+  router: Router;
+}) {
+  const adapter = createMikrotikAdapter(customer.router);
+  try {
+    const result = await adapter.deleteSecret({
+      secretId: customer.mikrotikSecretId,
+      name: customer.pppoeUsername,
+    });
+    await recordSyncLog({
+      routerId: customer.routerId,
+      action: 'UPDATE_SECRET',
+      status: 'SUCCESS',
+      payload: {
+        operation: 'DELETE_SECRET',
+        pppoeUsername: customer.pppoeUsername,
+        deletedFromRouter: result.deleted,
+        kickedSessions: result.kickedCount,
+      },
+    });
+    return { ok: true, deleted: result.deleted, kickedSessions: result.kickedCount };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Hapus PPPoE secret di MikroTik gagal';
+    await recordSyncLog({
+      routerId: customer.routerId,
+      action: 'UPDATE_SECRET',
+      status: 'FAILED',
+      payload: {
+        operation: 'DELETE_SECRET',
+        pppoeUsername: customer.pppoeUsername,
+      },
+      errorMessage: message,
+    });
+    return { ok: false, deleted: false, error: message };
+  }
+}
+
 async function getNextCustomerSequence(): Promise<number> {
   const existing = await prisma.customer.findMany({
     select: { customerCode: true },
