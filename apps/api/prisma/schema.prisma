@@ -89,17 +89,19 @@ enum NotificationStatus {
 }
 
 model User {
-  id           String    @id @default(uuid())
-  name         String
-  email        String    @unique
-  passwordHash String    @map("password_hash")
-  role         UserRole  @default(CASHIER)
-  isActive     Boolean   @default(true) @map("is_active")
-  createdAt    DateTime  @default(now()) @map("created_at")
-  updatedAt    DateTime  @updatedAt @map("updated_at")
+  id                          String    @id @default(uuid())
+  name                        String
+  email                       String    @unique
+  passwordHash                String    @map("password_hash")
+  role                        UserRole  @default(CASHIER)
+  isActive                    Boolean   @default(true) @map("is_active")
+  restrictToAssignedCustomers Boolean   @default(false) @map("restrict_to_assigned_customers")
+  createdAt                   DateTime  @default(now()) @map("created_at")
+  updatedAt                   DateTime  @updatedAt @map("updated_at")
 
-  payments Payment[]
-  expenses Expense[]
+  payments          Payment[]
+  expenses          Expense[]
+  assignedCustomers UserCustomerAccess[]
 
   @@map("users")
 }
@@ -167,11 +169,12 @@ model Customer {
   createdAt        DateTime       @default(now()) @map("created_at")
   updatedAt        DateTime       @updatedAt @map("updated_at")
 
-  router           Router            @relation(fields: [routerId], references: [id])
-  package          Package           @relation(fields: [packageId], references: [id])
+  router           Router               @relation(fields: [routerId], references: [id])
+  package          Package              @relation(fields: [packageId], references: [id])
   invoices         Invoice[]
   syncLogs         MikrotikSyncLog[]
   notificationLogs NotificationLog[]
+  assignedUsers    UserCustomerAccess[]
 
   @@unique([routerId, pppoeUsername])
   @@index([routerId])
@@ -300,4 +303,19 @@ model BandwidthSample {
   @@index([routerId, interfaceName, sampledAt])
   @@index([sampledAt])
   @@map("bandwidth_samples")
+}
+
+model UserCustomerAccess {
+  id         String   @id @default(uuid())
+  userId     String   @map("user_id")
+  customerId String   @map("customer_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, customerId])
+  @@index([userId])
+  @@index([customerId])
+  @@map("user_customer_access")
 }

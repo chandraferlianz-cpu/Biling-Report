@@ -59,6 +59,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
   }
 
+  const isRestrictedCashier =
+    user?.role === 'CASHIER' && Boolean(user?.restrictToAssignedCustomers);
+
+  const visibleNavItems = isRestrictedCashier
+    ? NAV_ITEMS.filter((item) => !['/mikrotik', '/expenses'].includes(item.href))
+    : NAV_ITEMS;
+
   const currentNav = NAV_ITEMS.find((item) => item.href === pathname);
 
   return (
@@ -76,7 +83,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <nav className="sidebar-nav" aria-label="Navigasi utama">
           <div className="nav-section-label">Menu Navigasi</div>
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = pathname === item.href;
             return (

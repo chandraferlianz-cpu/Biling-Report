@@ -11,6 +11,7 @@ import {
 } from '../jobs/billing-engine';
 import { buildWhatsAppMessage, sendWhatsAppNotification } from '../integrations/whatsapp';
 import { syncPackagePricesFromNames } from '../utils/package-price';
+import { assertCustomerAllowed, getUserCustomerScope } from '../lib/customer-scope';
 
 const router = Router();
 
@@ -67,6 +68,7 @@ router.use(requireAuth);
 
 router.get('/', async (req, res, next) => {
   try {
+    const scope = await getUserCustomerScope(req.user?.userId);
     const status = typeof req.query.status === 'string' ? req.query.status : '';
     const month = req.query.month ? Number(req.query.month) : undefined;
     const year = req.query.year ? Number(req.query.year) : undefined;
@@ -74,6 +76,7 @@ router.get('/', async (req, res, next) => {
 
     const invoices = await prisma.invoice.findMany({
       where: {
+        ...(scope.restricted ? { customerId: { in: scope.customerIds ?? [] } } : {}),
         ...(status && status !== 'ALL' ? { status: status as never } : {}),
         ...(month ? { periodMonth: month } : {}),
         ...(year ? { periodYear: year } : {}),
@@ -167,6 +170,7 @@ router.post('/:id/send-wa', requireRoles('OWNER', 'ADMIN', 'CASHIER'), async (re
       where: { id: String(req.params.id) },
       include: { customer: true },
     });
+    await assertCustomerAllowed(req.user?.userId, invoice.customerId);
     const remaining = Math.max(0, Number(invoice.totalAmount) - Number(invoice.paidAmount));
     const type = invoice.status === 'OVERDUE' ? 'OVERDUE' : 'REMINDER';
     const message = buildWhatsAppMessage({

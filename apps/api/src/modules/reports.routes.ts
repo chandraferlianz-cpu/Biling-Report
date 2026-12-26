@@ -6,6 +6,7 @@ import { env } from '../config/env';
 import { requireAuth } from '../lib/auth';
 import { createMikrotikAdapter } from '../integrations/mikrotik';
 import { formatRupiah } from '../integrations/whatsapp';
+import { getUserCustomerScope } from '../lib/customer-scope';
 
 const router = Router();
 router.use(requireAuth);
@@ -26,13 +27,27 @@ function parseDateRange(query: Record<string, unknown>) {
 }
 
 // 1. Dashboard KPI Utama
-router.get('/dashboard', async (_req, res, next) => {
+router.get('/dashboard', async (req, res, next) => {
   try {
+    const scope = await getUserCustomerScope(req.user?.userId);
     const now = new Date();
     const month = now.getMonth() + 1;
     const year = now.getFullYear();
     const startOfMonth = new Date(year, month - 1, 1);
     const endOfMonth = new Date(year, month, 0, 23, 59, 59, 999);
+
+    const customerWhere = scope.restricted ? { id: { in: scope.customerIds ?? [] } } : {};
+    const invoiceCustomerWhere = scope.restricted
+      ? { customerId: { in: scope.customerIds ?? [] } }
+      : {};
+    const paymentScopeWhere = scope.restricted
+      ? {
+          OR: [
+            { cashierId: req.user?.userId },
+            { invoice: { customerId: { in: scope.customerIds ?? [] } } },
+          ],
+        }
+      : {};
 
     const [
       customerStats,
@@ -43,30 +58,44 @@ router.get('/dashboard', async (_req, res, next) => {
       routers,
       recentPayments,
       failedSyncCount,
+      scopedUsernames,
     ] = await Promise.all([
-      prisma.customer.groupBy({ by: ['status'], _count: { id: true } }),
+      prisma.customer.groupBy({
+        by: ['status'],
+        where: customerWhere,
+        _count: { id: true },
+      }),
       prisma.invoice.findMany({
-        where: { periodMonth: month, periodYear: year },
+        where: { periodMonth: month, periodYear: year, ...invoiceCustomerWhere },
         select: { totalAmount: true, paidAmount: true, status: true },
       }),
       prisma.payment.aggregate({
-        where: { paidAt: { gte: startOfMonth, lte: endOfMonth } },
+        where: { paidAt: { gte: startOfMonth, lte: endOfMonth }, ...paymentScopeWhere },
         _sum: { amount: true },
         _count: { id: true },
       }),
-      prisma.expense.aggregate({
-        where: { expenseDate: { gte: startOfMonth, lte: endOfMonth } },
-        _sum: { amount: true },
-      }),
+      scope.restricted
+        ? Promise.resolve({ _sum: { amount: 0 } })
+        : prisma.expense.aggregate({
+            where: { expenseDate: { gte: startOfMonth, lte: endOfMonth } },
+            _sum: { amount: true },
+          }),
       prisma.invoice.findMany({
-        where: { status: { in: ['UNPAID', 'PARTIAL', 'OVERDUE'] } },
+        where: { status: { in: ['UNPAID', 'PARTIAL', 'OVERDUE'] }, ...invoiceCustomerWhere },
         select: { totalAmount: true, paidAmount: true },
       }),
       prisma.router.findMany({
         where: { isActive: true },
-        include: { _count: { select: { customers: true } } },
+        include: {
+          _count: {
+            select: {
+              customers: scope.restricted ? { where: customerWhere } : true,
+            },
+          },
+        },
       }),
       prisma.payment.findMany({
+        where: paymentScopeWhere,
         take: 6,
         orderBy: { paidAt: 'desc' },
         include: {
@@ -78,8 +107,20 @@ router.get('/dashboard', async (_req, res, next) => {
           },
         },
       }),
-      prisma.mikrotikSyncLog.count({ where: { status: 'FAILED' } }),
+      scope.restricted
+        ? Promise.resolve(0)
+        : prisma.mikrotikSyncLog.count({ where: { status: 'FAILED' } }),
+      scope.restricted
+        ? prisma.customer.findMany({
+            where: customerWhere,
+            select: { routerId: true, pppoeUsername: true },
+          })
+        : Promise.resolve([]),
     ]);
+
+    const allowedKeys = new Set(
+      scopedUsernames.map((u) => `${u.routerId}:${u.pppoeUsername.toLowerCase()}`),
+    );
 
     // Hitung sesi online PPPoE dari router aktif
     let totalOnlineSessions = 0;
@@ -88,7 +129,10 @@ router.get('/dashboard', async (_req, res, next) => {
         try {
           const adapter = createMikrotikAdapter(r);
           const active = await adapter.listActiveSessions();
-          totalOnlineSessions += active.length;
+          const filteredActive = scope.restricted
+            ? active.filter((s) => allowedKeys.has(`${r.id}:${(s.name || '').toLowerCase()}`))
+            : active;
+          totalOnlineSessions += filteredActive.length;
           return {
             id: r.id,
             name: r.name,
@@ -97,7 +141,7 @@ router.get('/dashboard', async (_req, res, next) => {
             status: 'ONLINE',
             rosVersion: r.rosVersion || '7.x',
             totalCustomers: r._count.customers,
-            onlineCount: active.length,
+            onlineCount: filteredActive.length,
           };
         } catch {
           return {
@@ -122,13 +166,15 @@ router.get('/dashboard', async (_req, res, next) => {
       const mEnd = new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999);
       const [rev, exp] = await Promise.all([
         prisma.payment.aggregate({
-          where: { paidAt: { gte: mStart, lte: mEnd } },
+          where: { paidAt: { gte: mStart, lte: mEnd }, ...paymentScopeWhere },
           _sum: { amount: true },
         }),
-        prisma.expense.aggregate({
-          where: { expenseDate: { gte: mStart, lte: mEnd } },
-          _sum: { amount: true },
-        }),
+        scope.restricted
+          ? Promise.resolve({ _sum: { amount: 0 } })
+          : prisma.expense.aggregate({
+              where: { expenseDate: { gte: mStart, lte: mEnd } },
+              _sum: { amount: true },
+            }),
       ]);
       const revenue = Number(rev._sum.amount ?? 0);
       const expense = Number(exp._sum.amount ?? 0);
@@ -153,6 +199,10 @@ router.get('/dashboard', async (_req, res, next) => {
 
     res.json({
       period: { month, year },
+      scope: {
+        restricted: scope.restricted,
+        assignedCustomerCount: scope.customerIds?.length ?? null,
+      },
       kpi: {
         totalCustomers: Object.values(statusMap).reduce((a, b) => a + b, 0),
         activeCustomers: statusMap.ACTIVE ?? 0,
@@ -179,6 +229,7 @@ router.get('/dashboard', async (_req, res, next) => {
 // 2. Laporan Pendapatan (Revenue)
 router.get('/revenue', async (req, res, next) => {
   try {
+    const scope = await getUserCustomerScope(req.user?.userId);
     const { start, end } = parseDateRange(req.query as Record<string, unknown>);
     const method = typeof req.query.method === 'string' && req.query.method !== 'ALL' ? req.query.method : undefined;
     const routerId = typeof req.query.routerId === 'string' && req.query.routerId !== 'ALL' ? req.query.routerId : undefined;
@@ -188,6 +239,14 @@ router.get('/revenue', async (req, res, next) => {
         paidAt: { gte: start, lte: end },
         ...(method ? { method: method as never } : {}),
         ...(routerId ? { invoice: { customer: { routerId } } } : {}),
+        ...(scope.restricted
+          ? {
+              OR: [
+                { cashierId: req.user?.userId },
+                { invoice: { customerId: { in: scope.customerIds ?? [] } } },
+              ],
+            }
+          : {}),
       },
       include: {
         cashier: { select: { name: true } },
@@ -241,29 +300,173 @@ router.get('/revenue', async (req, res, next) => {
   }
 });
 
-// 3. Laporan Rekonsiliasi Kasir (Setoran Harian)
+// 3. Laporan Rekonsiliasi & Tanggung Jawab Bulanan per Akun Kasir / Kolektor
 router.get('/cashier-reconciliation', async (req, res, next) => {
   try {
-    const { start, end } = parseDateRange(req.query as Record<string, unknown>);
-    const payments = await prisma.payment.findMany({
-      where: {
-        paidAt: { gte: start, lte: end },
-        method: { in: ['CASH', 'BANK_TRANSFER'] },
-      },
-      include: {
-        cashier: { select: { id: true, name: true, email: true } },
-      },
-    });
+    const scope = await getUserCustomerScope(req.user?.userId);
+    const { start, end, month, year } = parseDateRange(req.query as Record<string, unknown>);
+    const isAdminOrOwner = req.user?.role === 'OWNER' || req.user?.role === 'ADMIN';
 
-    const map = new Map<
-      string,
-      { cashierName: string; cashTotal: number; transferTotal: number; txCount: number; grandTotal: number }
-    >();
+    const [payments, staffUsers] = await Promise.all([
+      prisma.payment.findMany({
+        where: {
+          paidAt: { gte: start, lte: end },
+          method: { in: ['CASH', 'BANK_TRANSFER'] },
+          ...(!isAdminOrOwner && scope.restricted ? { cashierId: req.user?.userId } : {}),
+        },
+        include: {
+          cashier: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              role: true,
+              isActive: true,
+              restrictToAssignedCustomers: true,
+            },
+          },
+        },
+      }),
+      prisma.user.findMany({
+        where: !isAdminOrOwner && scope.restricted
+          ? { id: req.user?.userId }
+          : {
+              OR: [
+                { role: 'CASHIER' },
+                { restrictToAssignedCustomers: true },
+                { payments: { some: { paidAt: { gte: start, lte: end } } } },
+              ],
+            },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          isActive: true,
+          restrictToAssignedCustomers: true,
+          assignedCustomers: {
+            include: {
+              customer: {
+                select: {
+                  id: true,
+                  status: true,
+                  package: { select: { price: true } },
+                  invoices: {
+                    where: { periodMonth: month, periodYear: year },
+                    select: {
+                      id: true,
+                      totalAmount: true,
+                      paidAmount: true,
+                      status: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        orderBy: [{ restrictToAssignedCustomers: 'desc' }, { name: 'asc' }],
+      }),
+    ]);
+
+    type CashierEntry = {
+      userId: string | null;
+      cashierName: string;
+      email: string | null;
+      role: string;
+      isActive: boolean;
+      restrictToAssignedCustomers: boolean;
+      assignedCustomerCount: number;
+      assignedTargetTotal: number;
+      assignedPaidCount: number;
+      assignedUnpaidCount: number;
+      assignedPaidTotal: number;
+      assignedUnpaidTotal: number;
+      collectionRate: number;
+      cashTotal: number;
+      transferTotal: number;
+      txCount: number;
+      grandTotal: number;
+    };
+
+    const map = new Map<string, CashierEntry>();
+
+    for (const u of staffUsers) {
+      let assignedTargetTotal = 0;
+      let assignedPaidCount = 0;
+      let assignedUnpaidCount = 0;
+      let assignedPaidTotal = 0;
+      let assignedUnpaidTotal = 0;
+
+      for (const rel of u.assignedCustomers) {
+        const cust = rel.customer;
+        const inv = cust.invoices[0];
+        const pkgPrice = Number(cust.package.price);
+        if (cust.status === 'TERMINATED' && !inv) continue;
+
+        if (inv) {
+          if (inv.status === 'VOID') continue;
+          const total = Number(inv.totalAmount);
+          const paid = Number(inv.paidAmount);
+          const remaining = Math.max(0, total - paid);
+          assignedTargetTotal += total;
+          assignedPaidTotal += paid;
+          assignedUnpaidTotal += remaining;
+          if (inv.status === 'PAID' || remaining <= 0) {
+            assignedPaidCount += 1;
+          } else {
+            assignedUnpaidCount += 1;
+          }
+        } else if (pkgPrice > 0) {
+          // Tagihan bulan tersebut belum diterbitkan, gunakan harga paket sebagai estimasi target
+          assignedTargetTotal += pkgPrice;
+          assignedUnpaidTotal += pkgPrice;
+          assignedUnpaidCount += 1;
+        }
+      }
+
+      const collectionRate =
+        assignedTargetTotal > 0
+          ? Math.round((assignedPaidTotal / assignedTargetTotal) * 100)
+          : 0;
+
+      map.set(u.id, {
+        userId: u.id,
+        cashierName: u.name,
+        email: u.email,
+        role: u.role,
+        isActive: u.isActive,
+        restrictToAssignedCustomers: u.restrictToAssignedCustomers,
+        assignedCustomerCount: u.assignedCustomers.length,
+        assignedTargetTotal,
+        assignedPaidCount,
+        assignedUnpaidCount,
+        assignedPaidTotal,
+        assignedUnpaidTotal,
+        collectionRate,
+        cashTotal: 0,
+        transferTotal: 0,
+        txCount: 0,
+        grandTotal: 0,
+      });
+    }
 
     for (const p of payments) {
       const key = p.cashier?.id ?? 'system';
       const entry = map.get(key) ?? {
+        userId: p.cashier?.id ?? null,
         cashierName: p.cashier?.name ?? 'Otomatis / Sistem',
+        email: p.cashier?.email ?? null,
+        role: p.cashier?.role ?? 'SYSTEM',
+        isActive: p.cashier?.isActive ?? true,
+        restrictToAssignedCustomers: p.cashier?.restrictToAssignedCustomers ?? false,
+        assignedCustomerCount: 0,
+        assignedTargetTotal: 0,
+        assignedPaidCount: 0,
+        assignedUnpaidCount: 0,
+        assignedPaidTotal: 0,
+        assignedUnpaidTotal: 0,
+        collectionRate: 0,
         cashTotal: 0,
         transferTotal: 0,
         txCount: 0,
@@ -278,6 +481,7 @@ router.get('/cashier-reconciliation', async (req, res, next) => {
     }
 
     res.json({
+      period: { month, year },
       range: { start, end },
       cashiers: Array.from(map.values()),
     });
@@ -286,12 +490,195 @@ router.get('/cashier-reconciliation', async (req, res, next) => {
   }
 });
 
-// 4. Laporan Tunggakan / Aging Piutang
-router.get('/arrears', async (_req, res, next) => {
+// 3b. Detail Tanggung Jawab Klien & Setoran Bulanan untuk 1 Akun Kasir / Kolektor
+router.get('/collectors/:userId', async (req, res, next) => {
   try {
+    const targetUserId = String(req.params.userId);
+    const isAdminOrOwner = req.user?.role === 'OWNER' || req.user?.role === 'ADMIN';
+    if (!isAdminOrOwner && req.user?.userId !== targetUserId) {
+      res.status(403).json({ error: 'Anda hanya dapat melihat laporan milik akun Anda sendiri' });
+      return;
+    }
+
+    const { start, end, month, year } = parseDateRange(req.query as Record<string, unknown>);
+
+    const [targetUser, assignedRows, paymentsReceived] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: targetUserId },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          isActive: true,
+          restrictToAssignedCustomers: true,
+        },
+      }),
+      prisma.userCustomerAccess.findMany({
+        where: { userId: targetUserId },
+        include: {
+          customer: {
+            select: {
+              id: true,
+              customerCode: true,
+              fullName: true,
+              phoneWa: true,
+              pppoeUsername: true,
+              status: true,
+              router: { select: { name: true, areaPop: true } },
+              package: { select: { name: true, price: true } },
+              invoices: {
+                where: { periodMonth: month, periodYear: year },
+                include: {
+                  payments: {
+                    orderBy: { paidAt: 'desc' },
+                    include: { cashier: { select: { name: true } } },
+                  },
+                },
+              },
+            },
+          },
+        },
+        orderBy: { customer: { fullName: 'asc' } },
+      }),
+      prisma.payment.findMany({
+        where: {
+          cashierId: targetUserId,
+          paidAt: { gte: start, lte: end },
+        },
+        include: {
+          invoice: {
+            select: {
+              invoiceNo: true,
+              periodMonth: true,
+              periodYear: true,
+              customer: {
+                select: {
+                  customerCode: true,
+                  fullName: true,
+                  pppoeUsername: true,
+                  package: { select: { name: true } },
+                },
+              },
+            },
+          },
+        },
+        orderBy: { paidAt: 'desc' },
+      }),
+    ]);
+
+    if (!targetUser) {
+      res.status(404).json({ error: 'Akun user tidak ditemukan' });
+      return;
+    }
+
+    let assignedTargetTotal = 0;
+    let assignedPaidCount = 0;
+    let assignedUnpaidCount = 0;
+    let assignedPaidTotal = 0;
+    let assignedUnpaidTotal = 0;
+
+    const assignedClients = assignedRows.map((rel) => {
+      const c = rel.customer;
+      const inv = c.invoices[0];
+      const pkgPrice = Number(c.package.price);
+      const totalAmount = inv ? Number(inv.totalAmount) : pkgPrice;
+      const paidAmount = inv ? Number(inv.paidAmount) : 0;
+      const remaining = Math.max(0, totalAmount - paidAmount);
+      const invoiceStatus = inv ? inv.status : pkgPrice <= 0 ? 'GRATIS' : 'BELUM_TERBIT';
+
+      if (c.status !== 'TERMINATED' || inv) {
+        if (invoiceStatus !== 'VOID' && invoiceStatus !== 'GRATIS') {
+          assignedTargetTotal += totalAmount;
+          assignedPaidTotal += paidAmount;
+          assignedUnpaidTotal += remaining;
+          if (invoiceStatus === 'PAID' || remaining <= 0) {
+            assignedPaidCount += 1;
+          } else {
+            assignedUnpaidCount += 1;
+          }
+        }
+      }
+
+      const lastPayment = inv?.payments[0];
+      return {
+        customerId: c.id,
+        customerCode: c.customerCode,
+        fullName: c.fullName,
+        phoneWa: c.phoneWa,
+        pppoeUsername: c.pppoeUsername,
+        customerStatus: c.status,
+        routerName: c.router.name,
+        packageName: c.package.name,
+        packagePrice: pkgPrice,
+        invoiceId: inv?.id ?? null,
+        invoiceNo: inv?.invoiceNo ?? null,
+        invoiceStatus,
+        totalAmount,
+        paidAmount,
+        remaining,
+        paidAt: lastPayment?.paidAt ?? null,
+        approvedBy: lastPayment?.cashier?.name ?? (lastPayment?.gatewayName || null),
+      };
+    });
+
+    let cashTotal = 0;
+    let transferTotal = 0;
+    for (const p of paymentsReceived) {
+      const amt = Number(p.amount);
+      if (p.method === 'CASH') cashTotal += amt;
+      else transferTotal += amt;
+    }
+
+    res.json({
+      user: targetUser,
+      period: { month, year },
+      summary: {
+        assignedCustomerCount: assignedClients.length,
+        assignedTargetTotal,
+        assignedPaidCount,
+        assignedUnpaidCount,
+        assignedPaidTotal,
+        assignedUnpaidTotal,
+        collectionRate:
+          assignedTargetTotal > 0
+            ? Math.round((assignedPaidTotal / assignedTargetTotal) * 100)
+            : 0,
+        cashTotal,
+        transferTotal,
+        txCount: paymentsReceived.length,
+        grandTotal: cashTotal + transferTotal,
+      },
+      assignedClients,
+      paymentsReceived: paymentsReceived.map((p) => ({
+        id: p.id,
+        paymentNo: p.paymentNo,
+        paidAt: p.paidAt,
+        method: p.method,
+        amount: Number(p.amount),
+        notes: p.notes,
+        invoiceNo: p.invoice.invoiceNo,
+        period: `${MONTH_SHORT[p.invoice.periodMonth - 1]} ${p.invoice.periodYear}`,
+        customerCode: p.invoice.customer.customerCode,
+        customerName: p.invoice.customer.fullName,
+        packageName: p.invoice.customer.package.name,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 4. Laporan Tunggakan / Aging Piutang
+router.get('/arrears', async (req, res, next) => {
+  try {
+    const scope = await getUserCustomerScope(req.user?.userId);
     const now = new Date();
     const invoices = await prisma.invoice.findMany({
-      where: { status: { in: ['UNPAID', 'PARTIAL', 'OVERDUE'] } },
+      where: {
+        status: { in: ['UNPAID', 'PARTIAL', 'OVERDUE'] },
+        ...(scope.restricted ? { customerId: { in: scope.customerIds ?? [] } } : {}),
+      },
       include: {
         customer: {
           include: {

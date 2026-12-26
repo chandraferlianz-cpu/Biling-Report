@@ -17,6 +17,7 @@ import { BandwidthTrendCard } from '@/components/BandwidthTrendCard';
 
 interface DashboardData {
   period: { month: number; year: number };
+  scope?: { restricted: boolean; assignedCustomerCount: number | null };
   kpi: {
     totalCustomers: number;
     activeCustomers: number;
@@ -86,14 +87,20 @@ export default function DashboardPage() {
   }
 
   const kpi = data!.kpi;
+  const isRestricted = Boolean(data!.scope?.restricted);
 
   return (
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Ringkasan Billing & Jaringan</h1>
+          <h1 className="page-title">
+            {isRestricted ? 'Ringkasan Kasir & Klien Tanggung Jawab' : 'Ringkasan Billing & Jaringan'}
+          </h1>
           <p className="page-subtitle">
-            Periode {MONTH_NAMES[data!.period.month - 1]} {data!.period.year} — pantauan pendapatan, tunggakan, dan koneksi PPPoE MikroTik.
+            Periode {MONTH_NAMES[data!.period.month - 1]} {data!.period.year} —{' '}
+            {isRestricted
+              ? `pantauan tagihan, setoran, dan koneksi khusus ${data!.scope?.assignedCustomerCount ?? 0} pelanggan tanggung jawab Anda.`
+              : 'pantauan pendapatan, tunggakan, dan koneksi PPPoE MikroTik.'}
           </p>
         </div>
         <div className="actions-row">
@@ -108,16 +115,26 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      {isRestricted && (
+        <div className="alert alert-info" style={{ marginBottom: 16 }}>
+          <span>
+            <strong>Profil Kasir Lapangan Aktif:</strong> Anda hanya melihat &amp; memproses pembayaran untuk{' '}
+            <strong>{data!.scope?.assignedCustomerCount ?? 0} pelanggan</strong> yang ditugaskan oleh Admin.
+            Cek rincian setoran bulanan Anda di menu <Link href="/reports" style={{ textDecoration: 'underline', fontWeight: 700 }}>Laporan &amp; Ekspor</Link>.
+          </span>
+        </div>
+      )}
+
       <section className="kpi-grid">
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Pendapatan Bulan Ini</span>
+            <span>{isRestricted ? 'Penerimaan Bulan Ini' : 'Pendapatan Bulan Ini'}</span>
             <TrendingUp size={16} color="var(--brand)" />
           </div>
           <div className="kpi-value">{formatRupiah(kpi.monthlyRevenue)}</div>
           <div className="kpi-foot">
             <span className="badge badge-success">Collection {kpi.collectionRate}%</span>
-            <span>Laba: {formatRupiah(kpi.netProfit)}</span>
+            {!isRestricted && <span>Laba: {formatRupiah(kpi.netProfit)}</span>}
           </div>
         </div>
 
@@ -137,7 +154,7 @@ export default function DashboardPage() {
 
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Pelanggan PPPoE</span>
+            <span>{isRestricted ? 'Klien Tanggung Jawab' : 'Pelanggan PPPoE'}</span>
             <Users size={16} color="var(--info)" />
           </div>
           <div className="kpi-value">{kpi.totalCustomers}</div>
@@ -162,7 +179,7 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      <BandwidthTrendCard />
+      {!isRestricted && <BandwidthTrendCard />}
 
       <div className="grid-main-side">
         <div className="card">

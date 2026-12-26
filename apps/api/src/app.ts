@@ -14,6 +14,7 @@ import paymentsRoutes from './modules/payments.routes';
 import expensesRoutes from './modules/expenses.routes';
 import reportsRoutes from './modules/reports.routes';
 import settingsRoutes from './modules/settings.routes';
+import { HttpError } from './lib/customer-scope';
 
 export function createApp() {
   const app = express();
@@ -49,6 +50,11 @@ export function createApp() {
   app.use('/api/settings', settingsRoutes);
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof HttpError) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+
     if (err instanceof ZodError) {
       res.status(400).json({
         error: 'Validasi input gagal',

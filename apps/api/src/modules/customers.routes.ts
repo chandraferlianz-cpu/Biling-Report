@@ -9,6 +9,7 @@ import {
   unisolateCustomerOnMikrotik,
 } from '../integrations/mikrotik';
 import { enqueueMikrotikRetry } from '../jobs/queue';
+import { assertCustomerAllowed, getUserCustomerScope } from '../lib/customer-scope';
 
 const router = Router();
 router.use(requireAuth);
@@ -44,12 +45,14 @@ async function getNextCustomerCode(): Promise<string> {
 
 router.get('/', async (req, res, next) => {
   try {
+    const scope = await getUserCustomerScope(req.user?.userId);
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
     const status = typeof req.query.status === 'string' ? req.query.status : '';
     const routerId = typeof req.query.routerId === 'string' ? req.query.routerId : '';
 
     const customers = await prisma.customer.findMany({
       where: {
+        ...(scope.restricted ? { id: { in: scope.customerIds ?? [] } } : {}),
         ...(status && status !== 'ALL' ? { status: status as never } : {}),
         ...(routerId && routerId !== 'ALL' ? { routerId } : {}),
         ...(search
@@ -168,6 +171,7 @@ router.post('/:id/isolate', requireRoles('OWNER', 'ADMIN', 'TECHNICIAN'), async 
 router.post('/:id/unisolate', requireRoles('OWNER', 'ADMIN', 'CASHIER', 'TECHNICIAN'), async (req, res, next) => {
   try {
     const id = String(req.params.id);
+    await assertCustomerAllowed(req.user?.userId, id);
     const result = await unisolateCustomerOnMikrotik(id);
     if (!result.ok) {
       await enqueueMikrotikRetry(id, 'UNISOLATE');

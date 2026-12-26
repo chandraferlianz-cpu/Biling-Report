@@ -40,6 +40,7 @@ router.post('/login', async (req, res, next) => {
         name: user.name,
         email: user.email,
         role: user.role,
+        restrictToAssignedCustomers: user.restrictToAssignedCustomers,
       },
     });
   } catch (err) {
@@ -51,7 +52,16 @@ router.get('/me', requireAuth, async (req, res, next) => {
   try {
     const user = await prisma.user.findUnique({
       where: { id: req.user!.userId },
-      select: { id: true, name: true, email: true, role: true, isActive: true, createdAt: true },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        isActive: true,
+        restrictToAssignedCustomers: true,
+        createdAt: true,
+        _count: { select: { assignedCustomers: true } },
+      },
     });
     if (!user || !user.isActive) {
       res.status(401).json({ error: 'Akun tidak aktif atau tidak ditemukan' });
@@ -109,12 +119,14 @@ router.get('/users', requireAuth, requireRoles('OWNER', 'ADMIN'), async (_req, r
         email: true,
         role: true,
         isActive: true,
+        restrictToAssignedCustomers: true,
         createdAt: true,
         updatedAt: true,
         _count: {
           select: {
             payments: true,
             expenses: true,
+            assignedCustomers: true,
           },
         },
       },
@@ -131,6 +143,7 @@ const createUserSchema = z.object({
   email: z.string().trim().email('Format email tidak valid'),
   password: z.string().min(6, 'Password minimal 6 karakter'),
   role: z.enum(['OWNER', 'ADMIN', 'CASHIER', 'TECHNICIAN']),
+  restrictToAssignedCustomers: z.boolean().optional(),
 });
 
 router.post('/users', requireAuth, requireRoles('OWNER', 'ADMIN'), async (req, res, next) => {
@@ -148,6 +161,11 @@ router.post('/users', requireAuth, requireRoles('OWNER', 'ADMIN'), async (req, r
       return;
     }
 
+    const restrictFlag =
+      body.role === 'OWNER' || body.role === 'ADMIN'
+        ? false
+        : Boolean(body.restrictToAssignedCustomers);
+
     const passwordHash = await bcrypt.hash(body.password, 10);
     const user = await prisma.user.create({
       data: {
@@ -155,6 +173,7 @@ router.post('/users', requireAuth, requireRoles('OWNER', 'ADMIN'), async (req, r
         email,
         passwordHash,
         role: body.role,
+        restrictToAssignedCustomers: restrictFlag,
       },
       select: {
         id: true,
@@ -162,9 +181,10 @@ router.post('/users', requireAuth, requireRoles('OWNER', 'ADMIN'), async (req, r
         email: true,
         role: true,
         isActive: true,
+        restrictToAssignedCustomers: true,
         createdAt: true,
         updatedAt: true,
-        _count: { select: { payments: true, expenses: true } },
+        _count: { select: { payments: true, expenses: true, assignedCustomers: true } },
       },
     });
     res.status(201).json(user);
@@ -178,6 +198,7 @@ const updateUserSchema = z.object({
   email: z.string().trim().email('Format email tidak valid').optional(),
   role: z.enum(['OWNER', 'ADMIN', 'CASHIER', 'TECHNICIAN']).optional(),
   isActive: z.boolean().optional(),
+  restrictToAssignedCustomers: z.boolean().optional(),
 });
 
 router.patch('/users/:id', requireAuth, requireRoles('OWNER', 'ADMIN'), async (req, res, next) => {
@@ -225,6 +246,14 @@ router.patch('/users/:id', requireAuth, requireRoles('OWNER', 'ADMIN'), async (r
       }
     }
 
+    const effectiveRole = body.role ?? target.role;
+    const nextRestrict =
+      effectiveRole === 'OWNER' || effectiveRole === 'ADMIN'
+        ? false
+        : body.restrictToAssignedCustomers !== undefined
+          ? body.restrictToAssignedCustomers
+          : target.restrictToAssignedCustomers;
+
     const updated = await prisma.user.update({
       where: { id },
       data: {
@@ -232,6 +261,7 @@ router.patch('/users/:id', requireAuth, requireRoles('OWNER', 'ADMIN'), async (r
         ...(nextEmail !== undefined ? { email: nextEmail } : {}),
         ...(body.role !== undefined ? { role: body.role } : {}),
         ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
+        restrictToAssignedCustomers: nextRestrict,
       },
       select: {
         id: true,
@@ -239,13 +269,129 @@ router.patch('/users/:id', requireAuth, requireRoles('OWNER', 'ADMIN'), async (r
         email: true,
         role: true,
         isActive: true,
+        restrictToAssignedCustomers: true,
         createdAt: true,
         updatedAt: true,
-        _count: { select: { payments: true, expenses: true } },
+        _count: { select: { payments: true, expenses: true, assignedCustomers: true } },
       },
     });
 
     res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Daftar pelanggan yang diizinkan untuk user (Profil Kasir Lapangan / Kolektor)
+router.get('/users/:id/customers', requireAuth, requireRoles('OWNER', 'ADMIN'), async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const target = await prisma.user.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        restrictToAssignedCustomers: true,
+      },
+    });
+    if (!target) {
+      res.status(404).json({ error: 'User tidak ditemukan' });
+      return;
+    }
+
+    const [assignedRows, allCustomers] = await Promise.all([
+      prisma.userCustomerAccess.findMany({
+        where: { userId: id },
+        select: { customerId: true },
+      }),
+      prisma.customer.findMany({
+        select: {
+          id: true,
+          customerCode: true,
+          fullName: true,
+          pppoeUsername: true,
+          address: true,
+          status: true,
+          router: { select: { id: true, name: true, areaPop: true } },
+          package: { select: { name: true, price: true } },
+          assignedUsers: {
+            select: {
+              user: { select: { id: true, name: true } },
+            },
+          },
+        },
+        orderBy: [{ fullName: 'asc' }],
+      }),
+    ]);
+
+    res.json({
+      user: target,
+      assignedCustomerIds: assignedRows.map((r) => r.customerId),
+      customers: allCustomers.map((c) => ({
+        id: c.id,
+        customerCode: c.customerCode,
+        fullName: c.fullName,
+        pppoeUsername: c.pppoeUsername,
+        address: c.address,
+        status: c.status,
+        router: c.router,
+        package: c.package,
+        assignedTo: c.assignedUsers.map((au) => au.user),
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const assignCustomersSchema = z.object({
+  customerIds: z.array(z.string().uuid()),
+  restrictToAssignedCustomers: z.boolean().optional(),
+});
+
+router.put('/users/:id/customers', requireAuth, requireRoles('OWNER', 'ADMIN'), async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const body = assignCustomersSchema.parse(req.body);
+    const target = await prisma.user.findUnique({ where: { id } });
+    if (!target) {
+      res.status(404).json({ error: 'User tidak ditemukan' });
+      return;
+    }
+    if (target.role === 'OWNER' || target.role === 'ADMIN') {
+      res.status(400).json({
+        error: 'Role OWNER/ADMIN selalu memiliki akses penuh. Ubah role ke CASHIER terlebih dahulu untuk membatasi klien.',
+      });
+      return;
+    }
+
+    const uniqueIds = Array.from(new Set(body.customerIds));
+    const restrictFlag =
+      body.restrictToAssignedCustomers !== undefined
+        ? body.restrictToAssignedCustomers
+        : true;
+
+    await prisma.$transaction(async (tx) => {
+      await tx.userCustomerAccess.deleteMany({ where: { userId: id } });
+      if (uniqueIds.length > 0) {
+        await tx.userCustomerAccess.createMany({
+          data: uniqueIds.map((customerId) => ({ userId: id, customerId })),
+          skipDuplicates: true,
+        });
+      }
+      await tx.user.update({
+        where: { id },
+        data: { restrictToAssignedCustomers: restrictFlag },
+      });
+    });
+
+    res.json({
+      message: `Penugasan ${uniqueIds.length} pelanggan untuk ${target.name} berhasil disimpan`,
+      assignedCount: uniqueIds.length,
+      restrictToAssignedCustomers: restrictFlag,
+    });
   } catch (err) {
     next(err);
   }

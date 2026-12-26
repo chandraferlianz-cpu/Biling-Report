@@ -15,11 +15,13 @@ import {
   Search,
   CheckCircle2,
   RefreshCw,
+  UserCheck,
 } from 'lucide-react';
 import {
   apiFetch,
   AuthUser,
   formatDate,
+  formatRupiah,
   getStoredUser,
 } from '@/lib/api';
 import { Modal } from '@/components/Modal';
@@ -32,12 +34,26 @@ interface StaffUser {
   email: string;
   role: UserRole;
   isActive: boolean;
+  restrictToAssignedCustomers?: boolean;
   createdAt: string;
   updatedAt?: string;
   _count?: {
     payments: number;
     expenses: number;
+    assignedCustomers?: number;
   };
+}
+
+interface AssignableCustomer {
+  id: string;
+  customerCode: string;
+  fullName: string;
+  pppoeUsername: string;
+  address: string;
+  status: string;
+  router: { id: string; name: string; areaPop: string };
+  package: { name: string; price: string };
+  assignedTo: Array<{ id: string; name: string }>;
 }
 
 interface IspSettings {
@@ -67,9 +83,9 @@ const ROLE_META: Record<
     desc: 'Kelola pelanggan, paket, tagihan, kasir, pengeluaran, laporan, MikroTik, Pengaturan ISP, dan akun staf (non-Owner).',
   },
   CASHIER: {
-    label: 'Kasir',
+    label: 'Kasir / Kolektor',
     badgeClass: 'badge-success',
-    desc: 'Terima pembayaran (satuan, masal, multi-bulan), kirim WA tagihan/struk, buka isolir setelah bayar, cetak nota.',
+    desc: 'Terima & approve pembayaran manual (satuan, masal, multi-bulan), kirim WA tagihan/struk, buka isolir setelah bayar, cetak nota. Bisa dibatasi hanya ke klien tertentu!',
   },
   TECHNICIAN: {
     label: 'Teknisi',
@@ -102,6 +118,7 @@ export default function SettingsPage() {
     name: '',
     email: '',
     role: 'CASHIER' as UserRole,
+    restrictToAssignedCustomers: true,
     password: '',
     confirmPassword: '',
   });
@@ -113,8 +130,20 @@ export default function SettingsPage() {
     name: '',
     email: '',
     role: 'CASHIER' as UserRole,
+    restrictToAssignedCustomers: false,
     isActive: true,
   });
+
+  // Modal Penugasan Pelanggan (Atur Klien untuk Kasir Lapangan / Kolektor)
+  const [assigningUser, setAssigningUser] = useState<StaffUser | null>(null);
+  const [assignLoading, setAssignLoading] = useState(false);
+  const [assignError, setAssignError] = useState('');
+  const [allAssignableCustomers, setAllAssignableCustomers] = useState<AssignableCustomer[]>([]);
+  const [selectedCustomerIds, setSelectedCustomerIds] = useState<Set<string>>(new Set());
+  const [assignRestrictFlag, setAssignRestrictFlag] = useState(true);
+  const [assignSearch, setAssignSearch] = useState('');
+  const [assignRouterFilter, setAssignRouterFilter] = useState('ALL');
+  const [assignViewFilter, setAssignViewFilter] = useState<'ALL' | 'SELECTED' | 'UNASSIGNED'>('ALL');
 
   // Modal Reset Password User
   const [resettingUser, setResettingUser] = useState<StaffUser | null>(null);
@@ -248,6 +277,10 @@ export default function SettingsPage() {
           name: addForm.name.trim(),
           email: addForm.email.trim().toLowerCase(),
           role: addForm.role,
+          restrictToAssignedCustomers:
+            addForm.role === 'OWNER' || addForm.role === 'ADMIN'
+              ? false
+              : addForm.restrictToAssignedCustomers,
           password: addForm.password,
         }),
       });
@@ -256,14 +289,22 @@ export default function SettingsPage() {
         name: '',
         email: '',
         role: 'CASHIER',
+        restrictToAssignedCustomers: true,
         password: '',
         confirmPassword: '',
       });
       setBanner({
         type: 'success',
-        text: `User ${created.name} (${created.email}) dengan role ${ROLE_META[created.role].label} berhasil ditambahkan.`,
+        text: `User ${created.name} (${created.email}) berhasil ditambahkan.${
+          created.restrictToAssignedCustomers
+            ? ' Silakan klik "Atur Klien" untuk memilih pelanggan tanggung jawabnya.'
+            : ''
+        }`,
       });
       await loadUsers();
+      if (created.restrictToAssignedCustomers) {
+        void openAssignCustomersModal(created);
+      }
     } catch (err) {
       setAddError(err instanceof Error ? err.message : 'Gagal membuat user baru');
     } finally {
@@ -277,6 +318,7 @@ export default function SettingsPage() {
       name: u.name,
       email: u.email,
       role: u.role,
+      restrictToAssignedCustomers: Boolean(u.restrictToAssignedCustomers),
       isActive: u.isActive,
     });
     setEditingUser(u);
@@ -295,6 +337,10 @@ export default function SettingsPage() {
           name: editForm.name.trim(),
           email: editForm.email.trim().toLowerCase(),
           role: editForm.role,
+          restrictToAssignedCustomers:
+            editForm.role === 'OWNER' || editForm.role === 'ADMIN'
+              ? false
+              : editForm.restrictToAssignedCustomers,
           isActive: editForm.isActive,
         }),
       });
@@ -306,6 +352,116 @@ export default function SettingsPage() {
       await loadUsers();
     } catch (err) {
       setEditError(err instanceof Error ? err.message : 'Gagal memperbarui user');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function openAssignCustomersModal(u: StaffUser) {
+    setAssigningUser(u);
+    setAssignError('');
+    setAssignSearch('');
+    setAssignRouterFilter('ALL');
+    setAssignViewFilter('ALL');
+    setAssignLoading(true);
+    try {
+      const res = await apiFetch<{
+        user: { restrictToAssignedCustomers: boolean };
+        assignedCustomerIds: string[];
+        customers: AssignableCustomer[];
+      }>(`/auth/users/${u.id}/customers`);
+      setAllAssignableCustomers(res.customers);
+      setSelectedCustomerIds(new Set(res.assignedCustomerIds));
+      setAssignRestrictFlag(
+        res.user.restrictToAssignedCustomers || res.assignedCustomerIds.length > 0 || u.role === 'CASHIER',
+      );
+    } catch (err) {
+      setAssignError(err instanceof Error ? err.message : 'Gagal memuat daftar pelanggan');
+    } finally {
+      setAssignLoading(false);
+    }
+  }
+
+  const assignableRouters = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of allAssignableCustomers) {
+      map.set(c.router.id, c.router.name);
+    }
+    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+  }, [allAssignableCustomers]);
+
+  const filteredAssignableCustomers = useMemo(() => {
+    const q = assignSearch.trim().toLowerCase();
+    return allAssignableCustomers.filter((c) => {
+      if (assignRouterFilter !== 'ALL' && c.router.id !== assignRouterFilter) return false;
+      if (assignViewFilter === 'SELECTED' && !selectedCustomerIds.has(c.id)) return false;
+      if (assignViewFilter === 'UNASSIGNED') {
+        const assignedElsewhere = c.assignedTo.some((u) => u.id !== assigningUser?.id);
+        if (assignedElsewhere || selectedCustomerIds.has(c.id)) return false;
+      }
+      if (!q) return true;
+      return (
+        c.fullName.toLowerCase().includes(q) ||
+        c.pppoeUsername.toLowerCase().includes(q) ||
+        c.customerCode.toLowerCase().includes(q) ||
+        c.address.toLowerCase().includes(q)
+      );
+    });
+  }, [
+    allAssignableCustomers,
+    assignRouterFilter,
+    assignViewFilter,
+    assignSearch,
+    selectedCustomerIds,
+    assigningUser?.id,
+  ]);
+
+  function toggleCustomerSelection(customerId: string) {
+    setSelectedCustomerIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(customerId)) next.delete(customerId);
+      else next.add(customerId);
+      return next;
+    });
+  }
+
+  function selectAllFilteredCustomers() {
+    setSelectedCustomerIds((prev) => {
+      const next = new Set(prev);
+      for (const c of filteredAssignableCustomers) next.add(c.id);
+      return next;
+    });
+  }
+
+  function clearFilteredCustomers() {
+    setSelectedCustomerIds((prev) => {
+      const next = new Set(prev);
+      for (const c of filteredAssignableCustomers) next.delete(c.id);
+      return next;
+    });
+  }
+
+  async function handleSaveAssignedCustomers() {
+    if (!assigningUser) return;
+    setBusyId(`assign-${assigningUser.id}`);
+    setAssignError('');
+    setBanner(null);
+    try {
+      const res = await apiFetch<{ message: string; assignedCount: number }>(
+        `/auth/users/${assigningUser.id}/customers`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            customerIds: Array.from(selectedCustomerIds),
+            restrictToAssignedCustomers: assignRestrictFlag,
+          }),
+        },
+      );
+      setAssigningUser(null);
+      setBanner({ type: 'success', text: res.message });
+      await loadUsers();
+    } catch (err) {
+      setAssignError(err instanceof Error ? err.message : 'Gagal menyimpan penugasan pelanggan');
     } finally {
       setBusyId(null);
     }
@@ -633,7 +789,7 @@ export default function SettingsPage() {
                 <thead>
                   <tr>
                     <th>Staf</th>
-                    <th>Role</th>
+                    <th>Role & Akses Klien</th>
                     <th>Status</th>
                     <th>Aktivitas</th>
                     <th>Terdaftar</th>
@@ -645,6 +801,8 @@ export default function SettingsPage() {
                     const isSelf = u.id === currentUser?.id;
                     const lockedForAdmin = !isOwner && u.role === 'OWNER';
                     const txCount = (u._count?.payments || 0) + (u._count?.expenses || 0);
+                    const assignedCount = u._count?.assignedCustomers || 0;
+                    const canAssignClients = u.role === 'CASHIER' || u.role === 'TECHNICIAN';
                     return (
                       <tr key={u.id} style={!u.isActive ? { opacity: 0.65 } : undefined}>
                         <td>
@@ -657,9 +815,20 @@ export default function SettingsPage() {
                           </div>
                         </td>
                         <td>
-                          <span className={`badge ${ROLE_META[u.role].badgeClass}`}>
-                            {ROLE_META[u.role].label}
-                          </span>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                            <span className={`badge ${ROLE_META[u.role].badgeClass}`}>
+                              {ROLE_META[u.role].label}
+                            </span>
+                            {u.restrictToAssignedCustomers ? (
+                              <span className="badge badge-warning" style={{ fontSize: 11 }}>
+                                Terbatas • {assignedCount} klien
+                              </span>
+                            ) : (
+                              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                                Semua klien
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td>
                           <span className={`badge ${u.isActive ? 'badge-success' : 'badge-neutral'}`}>
@@ -680,6 +849,17 @@ export default function SettingsPage() {
                         </td>
                         <td style={{ textAlign: 'right' }}>
                           <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                            {canAssignClients && (
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                onClick={() => openAssignCustomersModal(u)}
+                                title="Pilih pelanggan mana saja yang boleh dilihat & ditagih user ini"
+                              >
+                                <UserCheck size={13} />
+                                Atur Klien ({assignedCount})
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm"
@@ -1016,6 +1196,39 @@ export default function SettingsPage() {
             <div className="field full" style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: -6 }}>
               {ROLE_META[addForm.role].desc}
             </div>
+            {(addForm.role === 'CASHIER' || addForm.role === 'TECHNICIAN') && (
+              <div className="field full">
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: 8,
+                    cursor: 'pointer',
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    background: 'var(--bg-canvas)',
+                    border: '1px solid var(--border-subtle)',
+                    fontSize: 13,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    style={{ marginTop: 3 }}
+                    checked={addForm.restrictToAssignedCustomers}
+                    onChange={(e) =>
+                      setAddForm({ ...addForm, restrictToAssignedCustomers: e.target.checked })
+                    }
+                  />
+                  <span>
+                    <strong>Profil Kasir Lapangan / Kolektor (Batasi Klien)</strong>
+                    <br />
+                    <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                      User ini hanya bisa melihat, menerima & approve pembayaran manual untuk klien yang dipilih oleh Admin. Setelah disimpan, popup pilih klien akan otomatis terbuka.
+                    </span>
+                  </span>
+                </label>
+              </div>
+            )}
             <div className="field">
               <label>Password (min. 6 karakter)</label>
               <div style={{ position: 'relative' }}>
@@ -1115,6 +1328,20 @@ export default function SettingsPage() {
                   ))}
                 </select>
               </div>
+              {(editForm.role === 'CASHIER' || editForm.role === 'TECHNICIAN') && (
+                <div className="field full">
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={editForm.restrictToAssignedCustomers}
+                      onChange={(e) =>
+                        setEditForm({ ...editForm, restrictToAssignedCustomers: e.target.checked })
+                      }
+                    />
+                    Batasi akses hanya ke pelanggan yang ditugaskan (Profil Kasir Lapangan / Kolektor)
+                  </label>
+                </div>
+              )}
               {editingUser.id !== currentUser?.id && (
                 <div className="field full">
                   <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
@@ -1247,6 +1474,203 @@ export default function SettingsPage() {
               >
                 <Trash2 size={14} />
                 {busyId === `delete-${deletingUser.id}` ? 'Menghapus...' : 'Ya, Hapus Permanen'}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* === MODAL ATUR KLIEN TANGGUNG JAWAB USER === */}
+      <Modal
+        open={Boolean(assigningUser)}
+        title={assigningUser ? `Atur Klien Tanggung Jawab — ${assigningUser.name}` : 'Atur Klien'}
+        onClose={() => setAssigningUser(null)}
+        maxWidth={760}
+      >
+        {assigningUser && (
+          <div>
+            {assignError && <div className="alert alert-danger" style={{ marginBottom: 12 }}>{assignError}</div>}
+
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '10px 12px',
+                borderRadius: 10,
+                background: 'var(--bg-canvas)',
+                border: '1px solid var(--border-subtle)',
+                marginBottom: 12,
+                fontSize: 13,
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={assignRestrictFlag}
+                onChange={(e) => setAssignRestrictFlag(e.target.checked)}
+              />
+              <span>
+                <strong>Aktifkan Pembatasan Klien</strong> — User hanya bisa melihat & approve pembayaran untuk{' '}
+                <strong>{selectedCustomerIds.size} pelanggan</strong> yang dicentang di bawah ini.
+              </span>
+            </label>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+              <input
+                className="input"
+                style={{ flex: '1 1 200px' }}
+                placeholder="Cari nama / PPPoE / area (misal: pule, kanyar, mampir)..."
+                value={assignSearch}
+                onChange={(e) => setAssignSearch(e.target.value)}
+              />
+              <select
+                className="select"
+                style={{ width: 'auto', minWidth: 160 }}
+                value={assignRouterFilter}
+                onChange={(e) => setAssignRouterFilter(e.target.value)}
+              >
+                <option value="ALL">Semua Router / POP</option>
+                {assignableRouters.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="select"
+                style={{ width: 'auto', minWidth: 155 }}
+                value={assignViewFilter}
+                onChange={(e) => setAssignViewFilter(e.target.value as 'ALL' | 'SELECTED' | 'UNASSIGNED')}
+              >
+                <option value="ALL">Semua ({allAssignableCustomers.length})</option>
+                <option value="SELECTED">Dipilih ({selectedCustomerIds.size})</option>
+                <option value="UNASSIGNED">Belum Ditugaskan</option>
+              </select>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: 8,
+                marginBottom: 8,
+                fontSize: 12.5,
+              }}
+            >
+              <span style={{ color: 'var(--text-secondary)' }}>
+                Menampilkan <strong>{filteredAssignableCustomers.length}</strong> pelanggan • Terpilih:{' '}
+                <strong style={{ color: 'var(--brand)' }}>{selectedCustomerIds.size}</strong>
+              </span>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={selectAllFilteredCustomers}
+                >
+                  Pilih Semua Hasil ({filteredAssignableCustomers.length})
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={clearFilteredCustomers}
+                >
+                  Hapus Pilihan Hasil
+                </button>
+              </div>
+            </div>
+
+            <div
+              style={{
+                maxHeight: 340,
+                overflowY: 'auto',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 10,
+                background: 'var(--bg-surface)',
+              }}
+            >
+              {assignLoading ? (
+                <div style={{ padding: 28, textAlign: 'center', color: 'var(--text-muted)' }}>
+                  Memuat daftar pelanggan...
+                </div>
+              ) : filteredAssignableCustomers.length === 0 ? (
+                <div style={{ padding: 28, textAlign: 'center', color: 'var(--text-muted)' }}>
+                  Tidak ada pelanggan yang cocok dengan filter.
+                </div>
+              ) : (
+                filteredAssignableCustomers.map((c) => {
+                  const checked = selectedCustomerIds.has(c.id);
+                  const otherOwners = c.assignedTo.filter((u) => u.id !== assigningUser.id);
+                  return (
+                    <label
+                      key={c.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        padding: '9px 12px',
+                        borderBottom: '1px solid var(--border-subtle)',
+                        background: checked ? 'var(--brand-soft)' : 'transparent',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleCustomerSelection(c.id)}
+                        />
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 600, fontSize: 13 }}>
+                            {c.fullName}{' '}
+                            <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                              ({c.pppoeUsername})
+                            </span>
+                          </div>
+                          <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                            {c.router.name} • {c.package.name} ({formatRupiah(c.package.price)})
+                            {otherOwners.length > 0 && (
+                              <span className="badge badge-neutral" style={{ marginLeft: 6, fontSize: 10.5 }}>
+                                Juga di: {otherOwners.map((o) => o.name).join(', ')}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className={`badge ${
+                          c.status === 'ACTIVE'
+                            ? 'badge-success'
+                            : c.status === 'ISOLATED'
+                              ? 'badge-danger'
+                              : 'badge-warning'
+                        }`}
+                      >
+                        {c.status}
+                      </span>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+
+            <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <button type="button" className="btn btn-secondary" onClick={() => setAssigningUser(null)}>
+                Batal
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busyId === `assign-${assigningUser.id}`}
+                onClick={handleSaveAssignedCustomers}
+              >
+                <UserCheck size={14} />
+                {busyId === `assign-${assigningUser.id}`
+                  ? 'Menyimpan...'
+                  : `Simpan Penugasan (${selectedCustomerIds.size} Klien)`}
               </button>
             </div>
           </div>

@@ -12,6 +12,11 @@ import {
   settleInvoiceAndUnisolate,
   settleMultiMonthPayment,
 } from '../jobs/billing-engine';
+import {
+  assertCustomerAllowed,
+  assertCustomersAllowed,
+  getUserCustomerScope,
+} from '../lib/customer-scope';
 
 const router = Router();
 
@@ -121,6 +126,16 @@ router.post(
   async (req, res, next) => {
     try {
       const body = manualPaymentSchema.parse(req.body);
+      const targetInvoice = await prisma.invoice.findUnique({
+        where: { id: body.invoiceId },
+        select: { customerId: true },
+      });
+      if (!targetInvoice) {
+        res.status(404).json({ error: 'Invoice tidak ditemukan' });
+        return;
+      }
+      await assertCustomerAllowed(req.user?.userId, targetInvoice.customerId);
+
       const result = await settleInvoiceAndUnisolate({
         invoiceId: body.invoiceId,
         amount: body.amount,
@@ -158,6 +173,15 @@ router.post(
   async (req, res, next) => {
     try {
       const body = bulkPaymentSchema.parse(req.body);
+      const targetInvoices = await prisma.invoice.findMany({
+        where: { id: { in: body.invoiceIds } },
+        select: { customerId: true },
+      });
+      await assertCustomersAllowed(
+        req.user?.userId,
+        targetInvoices.map((i) => i.customerId),
+      );
+
       const result = await settleBulkInvoices({
         invoiceIds: body.invoiceIds,
         method: body.method,
@@ -191,6 +215,8 @@ router.post(
   async (req, res, next) => {
     try {
       const body = multiMonthSchema.parse(req.body);
+      await assertCustomerAllowed(req.user?.userId, body.customerId);
+
       const result = await settleMultiMonthPayment({
         customerId: body.customerId,
         startMonth: body.startMonth,
@@ -211,7 +237,16 @@ router.post(
 
 router.get('/', requireAuth, async (req, res, next) => {
   try {
+    const scope = await getUserCustomerScope(req.user?.userId);
     const payments = await prisma.payment.findMany({
+      where: scope.restricted
+        ? {
+            OR: [
+              { cashierId: req.user?.userId },
+              { invoice: { customerId: { in: scope.customerIds ?? [] } } },
+            ],
+          }
+        : undefined,
       include: {
         invoice: {
           select: {

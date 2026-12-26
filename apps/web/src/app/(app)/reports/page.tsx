@@ -1,17 +1,20 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { FileSpreadsheet, FileText, MessageSquare } from 'lucide-react';
+import { Eye, FileSpreadsheet, FileText, MessageSquare } from 'lucide-react';
 import {
   apiFetch,
+  AuthUser,
   formatDate,
   formatDateTime,
   formatRupiah,
   getStoredToken,
+  getStoredUser,
   METHOD_LABELS,
   MONTH_NAMES,
 } from '@/lib/api';
 import { Pagination } from '@/components/Pagination';
+import { Modal } from '@/components/Modal';
 
 interface RevenueReport {
   summary: { totalRevenue: number; transactionCount: number };
@@ -37,13 +40,85 @@ interface RevenueReport {
   }>;
 }
 
+interface CashierRow {
+  userId: string | null;
+  cashierName: string;
+  email: string | null;
+  role: string;
+  isActive: boolean;
+  restrictToAssignedCustomers: boolean;
+  assignedCustomerCount: number;
+  assignedTargetTotal: number;
+  assignedPaidCount: number;
+  assignedUnpaidCount: number;
+  assignedPaidTotal: number;
+  assignedUnpaidTotal: number;
+  collectionRate: number;
+  cashTotal: number;
+  transferTotal: number;
+  txCount: number;
+  grandTotal: number;
+}
+
 interface CashierReport {
-  cashiers: Array<{
-    cashierName: string;
+  period?: { month: number; year: number };
+  cashiers: CashierRow[];
+}
+
+interface CollectorDetail {
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    role: string;
+    isActive: boolean;
+    restrictToAssignedCustomers: boolean;
+  };
+  period: { month: number; year: number };
+  summary: {
+    assignedCustomerCount: number;
+    assignedTargetTotal: number;
+    assignedPaidCount: number;
+    assignedUnpaidCount: number;
+    assignedPaidTotal: number;
+    assignedUnpaidTotal: number;
+    collectionRate: number;
     cashTotal: number;
     transferTotal: number;
     txCount: number;
     grandTotal: number;
+  };
+  assignedClients: Array<{
+    customerId: string;
+    customerCode: string;
+    fullName: string;
+    phoneWa: string;
+    pppoeUsername: string;
+    customerStatus: string;
+    routerName: string;
+    packageName: string;
+    packagePrice: number;
+    invoiceId: string | null;
+    invoiceNo: string | null;
+    invoiceStatus: string;
+    totalAmount: number;
+    paidAmount: number;
+    remaining: number;
+    paidAt: string | null;
+    approvedBy: string | null;
+  }>;
+  paymentsReceived: Array<{
+    id: string;
+    paymentNo: string;
+    paidAt: string;
+    method: string;
+    amount: number;
+    notes: string | null;
+    invoiceNo: string;
+    period: string;
+    customerCode: string;
+    customerName: string;
+    packageName: string;
   }>;
 }
 
@@ -93,9 +168,17 @@ interface ProfitLossReport {
 
 export default function ReportsPage() {
   const now = new Date();
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const isRestrictedCashier = Boolean(
+    currentUser &&
+      currentUser.role !== 'OWNER' &&
+      currentUser.role !== 'ADMIN' &&
+      currentUser.restrictToAssignedCustomers,
+  );
+
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [year, setYear] = useState(now.getFullYear());
-  const [tab, setTab] = useState<'revenue' | 'cashier' | 'arrears' | 'pnl'>('revenue');
+  const [tab, setTab] = useState<'revenue' | 'cashier' | 'arrears' | 'pnl'>('cashier');
 
   const [revenue, setRevenue] = useState<RevenueReport | null>(null);
   const [cashier, setCashier] = useState<CashierReport | null>(null);
@@ -106,6 +189,22 @@ export default function ReportsPage() {
   const [arrPage, setArrPage] = useState(1);
   const [arrPageSize, setArrPageSize] = useState(20);
   const [banner, setBanner] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
+
+  // Modal Detail Tanggung Jawab & Setoran per Akun Kasir
+  const [collectorDetail, setCollectorDetail] = useState<CollectorDetail | null>(null);
+  const [collectorLoading, setCollectorLoading] = useState(false);
+  const [collectorModalOpen, setCollectorModalOpen] = useState(false);
+  const [collectorSubTab, setCollectorSubTab] = useState<'clients' | 'payments'>('clients');
+
+  useEffect(() => {
+    const u = getStoredUser();
+    setCurrentUser(u);
+    if (u && (u.role === 'OWNER' || u.role === 'ADMIN')) {
+      setTab('revenue');
+    } else {
+      setTab('cashier');
+    }
+  }, []);
 
   async function loadReports() {
     const qs = `month=${month}&year=${year}`;
@@ -129,6 +228,27 @@ export default function ReportsPage() {
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [month, year]);
+
+  async function openCollectorDetail(userId: string) {
+    setCollectorModalOpen(true);
+    setCollectorLoading(true);
+    setCollectorSubTab('clients');
+    setCollectorDetail(null);
+    try {
+      const detail = await apiFetch<CollectorDetail>(
+        `/reports/collectors/${userId}?month=${month}&year=${year}`,
+      );
+      setCollectorDetail(detail);
+    } catch (err) {
+      setCollectorModalOpen(false);
+      setBanner({
+        type: 'danger',
+        text: err instanceof Error ? err.message : 'Gagal memuat detail tanggung jawab kasir',
+      });
+    } finally {
+      setCollectorLoading(false);
+    }
+  }
 
   function handleExport(type: 'excel' | 'pdf') {
     const token = getStoredToken();
@@ -200,18 +320,20 @@ export default function ReportsPage() {
       )}
 
       <div className="tabs">
+        <button type="button" className={`tab-btn ${tab === 'cashier' ? 'active' : ''}`} onClick={() => setTab('cashier')}>
+          Tanggung Jawab & Setoran Kasir ({cashier?.cashiers.length ?? 0})
+        </button>
         <button type="button" className={`tab-btn ${tab === 'revenue' ? 'active' : ''}`} onClick={() => setTab('revenue')}>
           Laporan Pendapatan
-        </button>
-        <button type="button" className={`tab-btn ${tab === 'cashier' ? 'active' : ''}`} onClick={() => setTab('cashier')}>
-          Rekonsiliasi Kasir
         </button>
         <button type="button" className={`tab-btn ${tab === 'arrears' ? 'active' : ''}`} onClick={() => setTab('arrears')}>
           Aging Tunggakan ({arrears?.totalInvoices ?? 0})
         </button>
-        <button type="button" className={`tab-btn ${tab === 'pnl' ? 'active' : ''}`} onClick={() => setTab('pnl')}>
-          Laba / Rugi (P&L)
-        </button>
+        {!isRestrictedCashier && (
+          <button type="button" className={`tab-btn ${tab === 'pnl' ? 'active' : ''}`} onClick={() => setTab('pnl')}>
+            Laba / Rugi (P&L)
+          </button>
+        )}
       </div>
 
       {tab === 'revenue' && revenue && (
@@ -334,37 +456,134 @@ export default function ReportsPage() {
         <div className="card">
           <div className="card-header">
             <div>
-              <h2 className="card-title">Rekonsiliasi Setoran Kasir ({MONTH_NAMES[month - 1]} {year})</h2>
-              <p className="card-desc">Total uang tunai dan transfer manual yang diterima masing-masing kasir</p>
+              <h2 className="card-title">
+                Laporan Tanggung Jawab & Setoran Kasir ({MONTH_NAMES[month - 1]} {year})
+              </h2>
+              <p className="card-desc">
+                Pantau berapa klien yang menjadi tanggung jawab tiap akun kasir/kolektor, target bulanan, status lunas/belum bayar, serta total setoran tunai & transfer yang di-approve akun tersebut.
+              </p>
             </div>
           </div>
           <div className="table-wrap">
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Nama Kasir</th>
-                  <th>Jumlah Transaksi</th>
-                  <th style={{ textAlign: 'right' }}>Tunai (Cash)</th>
-                  <th style={{ textAlign: 'right' }}>Transfer Manual</th>
-                  <th style={{ textAlign: 'right' }}>Total Setoran</th>
+                  <th>Akun Kasir / Kolektor</th>
+                  <th>Tanggung Jawab Klien</th>
+                  <th>Capaian Bulan Ini</th>
+                  <th style={{ textAlign: 'right' }}>Setoran Diterima Akun Ini</th>
+                  <th style={{ textAlign: 'right' }}>Sisa Belum Bayar</th>
+                  <th style={{ textAlign: 'right' }}>Aksi</th>
                 </tr>
               </thead>
               <tbody>
                 {cashier.cashiers.map((c) => (
-                  <tr key={c.cashierName}>
-                    <td style={{ fontWeight: 700 }}>{c.cashierName}</td>
-                    <td className="mono">{c.txCount} transaksi</td>
-                    <td className="mono" style={{ textAlign: 'right' }}>{formatRupiah(c.cashTotal)}</td>
-                    <td className="mono" style={{ textAlign: 'right' }}>{formatRupiah(c.transferTotal)}</td>
-                    <td className="mono" style={{ textAlign: 'right', fontWeight: 700, color: 'var(--brand-text)' }}>
-                      {formatRupiah(c.grandTotal)}
+                  <tr key={c.userId || c.cashierName}>
+                    <td>
+                      <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span>{c.cashierName}</span>
+                        {c.restrictToAssignedCustomers ? (
+                          <span className="badge badge-warning">Kasir Terbatas</span>
+                        ) : (
+                          <span className="badge badge-neutral">{c.role}</span>
+                        )}
+                      </div>
+                      {c.email && (
+                        <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                          {c.email}
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      {c.assignedCustomerCount > 0 ? (
+                        <div>
+                          <div style={{ fontWeight: 700 }}>{c.assignedCustomerCount} klien</div>
+                          <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                            Target: {formatRupiah(c.assignedTargetTotal)}
+                          </div>
+                        </div>
+                      ) : (
+                        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                          {c.restrictToAssignedCustomers ? 'Belum ada klien ditugaskan' : 'Akses semua klien'}
+                        </span>
+                      )}
+                    </td>
+                    <td>
+                      {c.assignedCustomerCount > 0 ? (
+                        <div style={{ minWidth: 140 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>
+                            <span style={{ color: 'var(--success)', fontWeight: 600 }}>
+                              {c.assignedPaidCount} lunas
+                            </span>
+                            <span style={{ color: c.assignedUnpaidCount > 0 ? 'var(--danger)' : 'var(--text-muted)' }}>
+                              {c.assignedUnpaidCount} belum
+                            </span>
+                          </div>
+                          <div
+                            style={{
+                              height: 6,
+                              borderRadius: 99,
+                              background: 'var(--bg-subtle)',
+                              overflow: 'hidden',
+                            }}
+                          >
+                            <div
+                              style={{
+                                width: `${Math.min(100, c.collectionRate)}%`,
+                                height: '100%',
+                                background:
+                                  c.collectionRate >= 80
+                                    ? 'var(--success)'
+                                    : c.collectionRate >= 40
+                                      ? 'var(--warning)'
+                                      : 'var(--danger)',
+                              }}
+                            />
+                          </div>
+                          <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3 }}>
+                            {c.collectionRate}% tertagih ({formatRupiah(c.assignedPaidTotal)})
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                          {c.txCount} transaksi di-approve
+                        </span>
+                      )}
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <div className="mono" style={{ fontWeight: 800, color: 'var(--brand-text)' }}>
+                        {formatRupiah(c.grandTotal)}
+                      </div>
+                      <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                        Tunai {formatRupiah(c.cashTotal)} • TF {formatRupiah(c.transferTotal)}
+                      </div>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                        {c.txCount} transaksi di-approve
+                      </div>
+                    </td>
+                    <td className="mono" style={{ textAlign: 'right', fontWeight: 700, color: c.assignedUnpaidTotal > 0 ? 'var(--danger)' : 'var(--success)' }}>
+                      {c.assignedCustomerCount > 0 ? formatRupiah(c.assignedUnpaidTotal) : '-'}
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      {c.userId ? (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => openCollectorDetail(c.userId!)}
+                        >
+                          <Eye size={13} />
+                          Detail & Klien
+                        </button>
+                      ) : (
+                        <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>-</span>
+                      )}
                     </td>
                   </tr>
                 ))}
                 {cashier.cashiers.length === 0 && (
                   <tr>
-                    <td colSpan={5} style={{ textAlign: 'center', padding: 24, color: 'var(--text-muted)' }}>
-                      Belum ada penerimaan kasir pada periode ini.
+                    <td colSpan={6} style={{ textAlign: 'center', padding: 24, color: 'var(--text-muted)' }}>
+                      Belum ada akun kasir / kolektor atau penerimaan pada periode ini.
                     </td>
                   </tr>
                 )}
@@ -531,6 +750,209 @@ export default function ReportsPage() {
           </div>
         </>
       )}
+
+      {/* === MODAL DETAIL TANGGUNG JAWAB & SETORAN KASIR === */}
+      <Modal
+        open={collectorModalOpen}
+        title={
+          collectorDetail
+            ? `Laporan Bulanan — ${collectorDetail.user.name} (${MONTH_NAMES[month - 1]} ${year})`
+            : 'Memuat Detail Laporan Kasir...'
+        }
+        onClose={() => setCollectorModalOpen(false)}
+        maxWidth={860}
+      >
+        {collectorLoading && (
+          <div style={{ padding: 28, textAlign: 'center', color: 'var(--text-muted)' }}>
+            Memuat rincian tanggung jawab klien & setoran...
+          </div>
+        )}
+
+        {collectorDetail && !collectorLoading && (
+          <div>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))',
+                gap: 10,
+                marginBottom: 14,
+              }}
+            >
+              <div style={{ padding: 11, borderRadius: 10, background: 'var(--bg-canvas)', border: '1px solid var(--border-subtle)' }}>
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Klien Tanggung Jawab</div>
+                <div className="mono" style={{ fontSize: 18, fontWeight: 800 }}>
+                  {collectorDetail.summary.assignedCustomerCount} klien
+                </div>
+                <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  Target {formatRupiah(collectorDetail.summary.assignedTargetTotal)}
+                </div>
+              </div>
+
+              <div style={{ padding: 11, borderRadius: 10, background: 'var(--bg-canvas)', border: '1px solid var(--border-subtle)' }}>
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Status Pelunasan Klien</div>
+                <div className="mono" style={{ fontSize: 18, fontWeight: 800, color: 'var(--success)' }}>
+                  {collectorDetail.summary.collectionRate}%
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  {collectorDetail.summary.assignedPaidCount} lunas • {collectorDetail.summary.assignedUnpaidCount} belum
+                </div>
+              </div>
+
+              <div style={{ padding: 11, borderRadius: 10, background: 'var(--bg-canvas)', border: '1px solid var(--border-subtle)' }}>
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Uang Diterima Akun Ini</div>
+                <div className="mono" style={{ fontSize: 18, fontWeight: 800, color: 'var(--brand-text)' }}>
+                  {formatRupiah(collectorDetail.summary.grandTotal)}
+                </div>
+                <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  Tunai {formatRupiah(collectorDetail.summary.cashTotal)} • TF {formatRupiah(collectorDetail.summary.transferTotal)}
+                </div>
+              </div>
+
+              <div style={{ padding: 11, borderRadius: 10, background: 'var(--bg-canvas)', border: '1px solid var(--border-subtle)' }}>
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Sisa Belum Tertagih</div>
+                <div className="mono" style={{ fontSize: 18, fontWeight: 800, color: collectorDetail.summary.assignedUnpaidTotal > 0 ? 'var(--danger)' : 'var(--success)' }}>
+                  {formatRupiah(collectorDetail.summary.assignedUnpaidTotal)}
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  {collectorDetail.summary.txCount} transaksi di-approve
+                </div>
+              </div>
+            </div>
+
+            <div className="tabs" style={{ marginBottom: 12 }}>
+              <button
+                type="button"
+                className={`tab-btn ${collectorSubTab === 'clients' ? 'active' : ''}`}
+                onClick={() => setCollectorSubTab('clients')}
+              >
+                Klien Tanggung Jawab ({collectorDetail.assignedClients.length})
+              </button>
+              <button
+                type="button"
+                className={`tab-btn ${collectorSubTab === 'payments' ? 'active' : ''}`}
+                onClick={() => setCollectorSubTab('payments')}
+              >
+                Riwayat Setoran / Approval ({collectorDetail.paymentsReceived.length})
+              </button>
+            </div>
+
+            {collectorSubTab === 'clients' && (
+              <div className="table-wrap" style={{ maxHeight: 360, overflowY: 'auto' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Pelanggan</th>
+                      <th>Paket</th>
+                      <th>Status Bulan Ini</th>
+                      <th style={{ textAlign: 'right' }}>Tagihan</th>
+                      <th style={{ textAlign: 'right' }}>Sisa</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {collectorDetail.assignedClients.map((cl) => (
+                      <tr key={cl.customerId}>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{cl.fullName}</div>
+                          <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                            {cl.pppoeUsername} • {cl.routerName}
+                          </div>
+                        </td>
+                        <td>
+                          <div>{cl.packageName}</div>
+                          <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                            {formatRupiah(cl.packagePrice)}
+                          </div>
+                        </td>
+                        <td>
+                          <span
+                            className={`badge ${
+                              cl.invoiceStatus === 'PAID'
+                                ? 'badge-success'
+                                : cl.invoiceStatus === 'OVERDUE'
+                                  ? 'badge-danger'
+                                  : cl.invoiceStatus === 'GRATIS'
+                                    ? 'badge-neutral'
+                                    : 'badge-warning'
+                            }`}
+                          >
+                            {cl.invoiceStatus === 'BELUM_TERBIT' ? 'BELUM TERBIT' : cl.invoiceStatus}
+                          </span>
+                          {cl.approvedBy && (
+                            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                              Oleh: {cl.approvedBy}
+                            </div>
+                          )}
+                        </td>
+                        <td className="mono" style={{ textAlign: 'right' }}>
+                          {formatRupiah(cl.totalAmount)}
+                        </td>
+                        <td
+                          className="mono"
+                          style={{
+                            textAlign: 'right',
+                            fontWeight: 700,
+                            color: cl.remaining > 0 ? 'var(--danger)' : 'var(--success)',
+                          }}
+                        >
+                          {formatRupiah(cl.remaining)}
+                        </td>
+                      </tr>
+                    ))}
+                    {collectorDetail.assignedClients.length === 0 && (
+                      <tr>
+                        <td colSpan={5} style={{ textAlign: 'center', padding: 24, color: 'var(--text-muted)' }}>
+                          Belum ada pelanggan yang ditugaskan khusus ke akun ini.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {collectorSubTab === 'payments' && (
+              <div className="table-wrap" style={{ maxHeight: 360, overflowY: 'auto' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Waktu Approve</th>
+                      <th>Pelanggan & Invoice</th>
+                      <th>Metode</th>
+                      <th style={{ textAlign: 'right' }}>Nominal</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {collectorDetail.paymentsReceived.map((pm) => (
+                      <tr key={pm.id}>
+                        <td style={{ fontSize: 12 }}>{formatDateTime(pm.paidAt)}</td>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{pm.customerName}</div>
+                          <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                            {pm.invoiceNo} • {pm.period} ({pm.packageName})
+                          </div>
+                        </td>
+                        <td>
+                          <span className="badge badge-neutral">{METHOD_LABELS[pm.method] || pm.method}</span>
+                        </td>
+                        <td className="mono" style={{ textAlign: 'right', fontWeight: 700, color: 'var(--success)' }}>
+                          {formatRupiah(pm.amount)}
+                        </td>
+                      </tr>
+                    ))}
+                    {collectorDetail.paymentsReceived.length === 0 && (
+                      <tr>
+                        <td colSpan={4} style={{ textAlign: 'center', padding: 24, color: 'var(--text-muted)' }}>
+                          Belum ada pembayaran manual yang di-approve akun ini pada periode {MONTH_NAMES[month - 1]} {year}.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

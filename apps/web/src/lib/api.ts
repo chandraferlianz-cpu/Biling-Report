@@ -3,6 +3,7 @@ export interface AuthUser {
   name: string;
   email: string;
   role: 'OWNER' | 'ADMIN' | 'CASHIER' | 'TECHNICIAN';
+  restrictToAssignedCustomers?: boolean;
 }
 
 const TOKEN_KEY = 'biling_report_token';
