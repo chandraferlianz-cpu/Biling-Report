@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import { Queue, Worker } from 'bullmq';
 import IORedis from 'ioredis';
+import { prisma } from '../lib/prisma';
 import { env } from '../config/env';
 import { generateMonthlyInvoices, runAutoIsolirJob, sendDueDateReminders } from './billing-engine';
 import { startBandwidthSampler } from './bandwidth-monitor';
@@ -14,6 +15,56 @@ import {
 let mikrotikQueue: Queue | null = null;
 let mikrotikWorker: Worker | null = null;
 let pullSyncRunning = false;
+let invoiceGenRunning = false;
+
+async function runAutoMonthlyInvoiceGeneration(reason: 'cron-tgl-1' | 'catch-up') {
+  if (invoiceGenRunning) return;
+  const now = new Date();
+  const startDate = new Date(`${env.AUTO_ISOLIR_START_DATE}T00:00:00`);
+  if (!Number.isNaN(startDate.getTime()) && now < startDate) {
+    return;
+  }
+
+  const month = now.getMonth() + 1;
+  const year = now.getFullYear();
+
+  // Pada mode catch-up (mis. Pi sempat mati listrik tgl 1), hanya jalan jika bulan ini belum ada 1 pun invoice
+  if (reason === 'catch-up') {
+    const existingCount = await prisma.invoice.count({
+      where: { periodMonth: month, periodYear: year },
+    });
+    if (existingCount > 0) return;
+  }
+
+  invoiceGenRunning = true;
+  try {
+    console.log(`[AUTO-BILLING] (${reason}) Sinkron MikroTik sebelum menerbitkan tagihan ${month}/${year}...`);
+    try {
+      await pullSyncAllRouters({
+        updateExisting: true,
+        markMissingTerminated: true,
+        deleteMissingWithoutInvoices: true,
+        quietWhenUnchanged: true,
+      });
+    } catch (syncErr) {
+      console.error('[AUTO-BILLING] Peringatan sync MikroTik sebelum generate invoice:', syncErr);
+    }
+
+    const res = await generateMonthlyInvoices({
+      month,
+      year,
+      sendWhatsApp: true,
+      prorateNewCustomers: false,
+    });
+    console.log(
+      `[AUTO-BILLING] (${reason}) Tagihan ${month}/${year} selesai: ${res.created} terbit, ${res.skipped} dilewati.`,
+    );
+  } catch (err) {
+    console.error(`[AUTO-BILLING] (${reason}) Gagal generate invoice:`, err);
+  } finally {
+    invoiceGenRunning = false;
+  }
+}
 
 export function initBackgroundWorkers() {
   // 1. Setup BullMQ + Redis untuk antrean sinkronisasi MikroTik (dengan retry otomatis)
@@ -63,17 +114,21 @@ export function initBackgroundWorkers() {
     mikrotikQueue = null;
   }
 
-  // 2. Penjadwalan Cron Harian (Generate Invoice, Auto-Isolir, Pengingat WA)
+  // 2. Penjadwalan Cron Harian (Generate Invoice, Auto-Isolir, Pengingat WA, Auto-Sync MikroTik)
   if (env.ENABLE_CRON === 'true') {
-    // Setiap tanggal 1 jam 00:05 WIB -> terbitkan invoice bulanan otomatis
+    // Setiap tanggal 1 jam 00:05 WIB -> sinkron MikroTik & terbitkan invoice bulanan otomatis
     cron.schedule('5 0 1 * *', async () => {
-      try {
-        console.log('[CRON] Menjalankan generate invoice bulanan...');
-        await generateMonthlyInvoices({ sendWhatsApp: true, prorateNewCustomers: false });
-      } catch (err) {
-        console.error('[CRON] Gagal generate invoice:', err);
-      }
+      await runAutoMonthlyInvoiceGeneration('cron-tgl-1');
     });
+
+    // Catch-up anti mati listrik: cek setiap hari jam 06:00 WIB + 15 detik setelah server menyala
+    cron.schedule('0 6 * * *', async () => {
+      await runAutoMonthlyInvoiceGeneration('catch-up');
+    });
+    const bootTimer = setTimeout(() => {
+      void runAutoMonthlyInvoiceGeneration('catch-up');
+    }, 15_000);
+    bootTimer.unref?.();
 
     // Setiap hari jam 00:15 -> jalankan auto-isolir pelanggan lewat masa tenggang
     cron.schedule('15 0 * * *', async () => {
