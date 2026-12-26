@@ -13,6 +13,7 @@ import invoicesRoutes from './modules/invoices.routes';
 import paymentsRoutes from './modules/payments.routes';
 import expensesRoutes from './modules/expenses.routes';
 import reportsRoutes from './modules/reports.routes';
+import settingsRoutes from './modules/settings.routes';
 
 export function createApp() {
   const app = express();
@@ -45,6 +46,7 @@ export function createApp() {
   app.use('/api/payments', paymentsRoutes);
   app.use('/api', expensesRoutes);
   app.use('/api/reports', reportsRoutes);
+  app.use('/api/settings', settingsRoutes);
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ZodError) {

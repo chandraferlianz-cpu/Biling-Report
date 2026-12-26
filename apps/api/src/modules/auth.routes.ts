@@ -47,15 +47,78 @@ router.post('/login', async (req, res, next) => {
   }
 });
 
-router.get('/me', requireAuth, async (req, res) => {
-  res.json({ user: req.user });
+router.get('/me', requireAuth, async (req, res, next) => {
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: req.user!.userId },
+      select: { id: true, name: true, email: true, role: true, isActive: true, createdAt: true },
+    });
+    if (!user || !user.isActive) {
+      res.status(401).json({ error: 'Akun tidak aktif atau tidak ditemukan' });
+      return;
+    }
+    res.json({ user });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, 'Password lama wajib diisi'),
+  newPassword: z.string().min(6, 'Password baru minimal 6 karakter'),
+});
+
+router.post('/change-password', requireAuth, async (req, res, next) => {
+  try {
+    const body = changePasswordSchema.parse(req.body);
+    const user = await prisma.user.findUnique({ where: { id: req.user!.userId } });
+    if (!user || !user.isActive) {
+      res.status(404).json({ error: 'Akun tidak ditemukan' });
+      return;
+    }
+
+    const valid = await bcrypt.compare(body.currentPassword, user.passwordHash);
+    if (!valid) {
+      res.status(400).json({ error: 'Password saat ini salah' });
+      return;
+    }
+
+    if (body.currentPassword === body.newPassword) {
+      res.status(400).json({ error: 'Password baru tidak boleh sama dengan password saat ini' });
+      return;
+    }
+
+    const passwordHash = await bcrypt.hash(body.newPassword, 10);
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash },
+    });
+
+    res.json({ message: 'Password Anda berhasil diperbarui' });
+  } catch (err) {
+    next(err);
+  }
 });
 
 router.get('/users', requireAuth, requireRoles('OWNER', 'ADMIN'), async (_req, res, next) => {
   try {
     const users = await prisma.user.findMany({
-      select: { id: true, name: true, email: true, role: true, isActive: true, createdAt: true },
-      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        isActive: true,
+        createdAt: true,
+        updatedAt: true,
+        _count: {
+          select: {
+            payments: true,
+            expenses: true,
+          },
+        },
+      },
+      orderBy: [{ isActive: 'desc' }, { createdAt: 'asc' }],
     });
     res.json(users);
   } catch (err) {
@@ -64,26 +127,213 @@ router.get('/users', requireAuth, requireRoles('OWNER', 'ADMIN'), async (_req, r
 });
 
 const createUserSchema = z.object({
-  name: z.string().min(2),
-  email: z.string().email(),
-  password: z.string().min(6),
+  name: z.string().trim().min(2, 'Nama minimal 2 karakter'),
+  email: z.string().trim().email('Format email tidak valid'),
+  password: z.string().min(6, 'Password minimal 6 karakter'),
   role: z.enum(['OWNER', 'ADMIN', 'CASHIER', 'TECHNICIAN']),
 });
 
 router.post('/users', requireAuth, requireRoles('OWNER', 'ADMIN'), async (req, res, next) => {
   try {
     const body = createUserSchema.parse(req.body);
+    if (body.role === 'OWNER' && req.user!.role !== 'OWNER') {
+      res.status(403).json({ error: 'Hanya OWNER yang dapat membuat akun dengan role OWNER' });
+      return;
+    }
+
+    const email = body.email.toLowerCase();
+    const dup = await prisma.user.findUnique({ where: { email } });
+    if (dup) {
+      res.status(409).json({ error: `Email ${email} sudah terdaftar` });
+      return;
+    }
+
     const passwordHash = await bcrypt.hash(body.password, 10);
     const user = await prisma.user.create({
       data: {
         name: body.name,
-        email: body.email.toLowerCase(),
+        email,
         passwordHash,
         role: body.role,
       },
-      select: { id: true, name: true, email: true, role: true, isActive: true, createdAt: true },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        isActive: true,
+        createdAt: true,
+        updatedAt: true,
+        _count: { select: { payments: true, expenses: true } },
+      },
     });
     res.status(201).json(user);
+  } catch (err) {
+    next(err);
+  }
+});
+
+const updateUserSchema = z.object({
+  name: z.string().trim().min(2, 'Nama minimal 2 karakter').optional(),
+  email: z.string().trim().email('Format email tidak valid').optional(),
+  role: z.enum(['OWNER', 'ADMIN', 'CASHIER', 'TECHNICIAN']).optional(),
+  isActive: z.boolean().optional(),
+});
+
+router.patch('/users/:id', requireAuth, requireRoles('OWNER', 'ADMIN'), async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const body = updateUserSchema.parse(req.body);
+
+    const target = await prisma.user.findUnique({ where: { id } });
+    if (!target) {
+      res.status(404).json({ error: 'User tidak ditemukan' });
+      return;
+    }
+
+    if (req.user!.role !== 'OWNER' && (target.role === 'OWNER' || body.role === 'OWNER')) {
+      res.status(403).json({ error: 'Hanya OWNER yang dapat mengelola akun dengan role OWNER' });
+      return;
+    }
+
+    if (id === req.user!.userId && body.isActive === false) {
+      res.status(400).json({ error: 'Anda tidak dapat menonaktifkan akun Anda sendiri' });
+      return;
+    }
+
+    const removingOwnerPrivilege =
+      target.role === 'OWNER' &&
+      target.isActive &&
+      ((body.role !== undefined && body.role !== 'OWNER') || body.isActive === false);
+
+    if (removingOwnerPrivilege) {
+      const activeOwnerCount = await prisma.user.count({
+        where: { role: 'OWNER', isActive: true },
+      });
+      if (activeOwnerCount <= 1) {
+        res.status(400).json({ error: 'Harus tersisa minimal 1 akun OWNER yang aktif' });
+        return;
+      }
+    }
+
+    const nextEmail = body.email ? body.email.toLowerCase() : undefined;
+    if (nextEmail && nextEmail !== target.email) {
+      const dup = await prisma.user.findUnique({ where: { email: nextEmail } });
+      if (dup) {
+        res.status(409).json({ error: `Email ${nextEmail} sudah dipakai user lain` });
+        return;
+      }
+    }
+
+    const updated = await prisma.user.update({
+      where: { id },
+      data: {
+        ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(nextEmail !== undefined ? { email: nextEmail } : {}),
+        ...(body.role !== undefined ? { role: body.role } : {}),
+        ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        isActive: true,
+        createdAt: true,
+        updatedAt: true,
+        _count: { select: { payments: true, expenses: true } },
+      },
+    });
+
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+});
+
+const resetPasswordSchema = z.object({
+  newPassword: z.string().min(6, 'Password baru minimal 6 karakter'),
+});
+
+router.post(
+  '/users/:id/reset-password',
+  requireAuth,
+  requireRoles('OWNER', 'ADMIN'),
+  async (req, res, next) => {
+    try {
+      const id = String(req.params.id);
+      const body = resetPasswordSchema.parse(req.body);
+
+      const target = await prisma.user.findUnique({ where: { id } });
+      if (!target) {
+        res.status(404).json({ error: 'User tidak ditemukan' });
+        return;
+      }
+
+      if (target.role === 'OWNER' && req.user!.role !== 'OWNER') {
+        res.status(403).json({ error: 'Hanya OWNER yang dapat mereset password akun OWNER' });
+        return;
+      }
+
+      const passwordHash = await bcrypt.hash(body.newPassword, 10);
+      await prisma.user.update({
+        where: { id },
+        data: { passwordHash },
+      });
+
+      res.json({ message: `Password untuk ${target.name} (${target.email}) berhasil direset` });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+router.delete('/users/:id', requireAuth, requireRoles('OWNER', 'ADMIN'), async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    if (id === req.user!.userId) {
+      res.status(400).json({ error: 'Anda tidak dapat menghapus akun Anda sendiri' });
+      return;
+    }
+
+    const target = await prisma.user.findUnique({
+      where: { id },
+      include: { _count: { select: { payments: true, expenses: true } } },
+    });
+
+    if (!target) {
+      res.status(404).json({ error: 'User tidak ditemukan' });
+      return;
+    }
+
+    if (target.role === 'OWNER' && req.user!.role !== 'OWNER') {
+      res.status(403).json({ error: 'Hanya OWNER yang dapat menghapus akun OWNER' });
+      return;
+    }
+
+    if (target.role === 'OWNER' && target.isActive) {
+      const activeOwnerCount = await prisma.user.count({
+        where: { role: 'OWNER', isActive: true },
+      });
+      if (activeOwnerCount <= 1) {
+        res.status(400).json({ error: 'Tidak dapat menghapus akun OWNER aktif terakhir' });
+        return;
+      }
+    }
+
+    const totalTx = target._count.payments + target._count.expenses;
+    if (totalTx > 0) {
+      res.status(400).json({
+        error: `User ini memiliki ${totalTx} riwayat transaksi pembayaran/pengeluaran. Silakan nonaktifkan akun saja agar audit laporan keuangan tetap utuh.`,
+      });
+      return;
+    }
+
+    await prisma.user.delete({ where: { id } });
+    res.json({
+      deleted: true,
+      user: { id: target.id, name: target.name, email: target.email },
+    });
   } catch (err) {
     next(err);
   }

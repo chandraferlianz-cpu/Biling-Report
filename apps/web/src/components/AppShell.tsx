@@ -10,6 +10,7 @@ import {
   Router as RouterIcon,
   Wallet,
   BarChart3,
+  Settings,
   LogOut,
   Menu,
   X,
@@ -24,6 +25,7 @@ const NAV_ITEMS = [
   { href: '/mikrotik', label: 'MikroTik & Sync', icon: RouterIcon, group: 'Jaringan' },
   { href: '/expenses', label: 'Pengeluaran', icon: Wallet, group: 'Keuangan' },
   { href: '/reports', label: 'Laporan & Ekspor', icon: BarChart3, group: 'Keuangan' },
+  { href: '/settings', label: 'Pengaturan & User', icon: Settings, group: 'Sistem' },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
