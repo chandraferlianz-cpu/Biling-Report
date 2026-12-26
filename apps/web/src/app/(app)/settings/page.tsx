@@ -1140,9 +1140,24 @@ export default function SettingsPage() {
                   {settings?.enableCron ? 'AKTIF' : 'NONAKTIF'}
                 </span>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid var(--border-subtle)' }}>
                 <span style={{ color: 'var(--text-secondary)' }}>Mulai Auto-Isolir Tgl 20</span>
                 <span className="mono" style={{ fontWeight: 700 }}>{settings?.autoIsolirStartDate || '2027-01-01'}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 8, gap: 10 }}>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>Aplikasi Android (APK)</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    Siap pasang di HP Android untuk Admin, Kasir &amp; Teknisi
+                  </div>
+                </div>
+                <a
+                  href="/downloads/Biling-ISP-Glink.apk"
+                  download="Biling-ISP-Glink.apk"
+                  className="btn btn-primary btn-sm"
+                >
+                  Download APK
+                </a>
               </div>
             </div>
           </div>

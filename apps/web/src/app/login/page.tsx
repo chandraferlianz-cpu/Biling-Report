@@ -117,6 +117,24 @@ export default function LoginPage() {
             {loading ? 'Memeriksa kredensial...' : 'Masuk ke Panel Billing'}
           </button>
         </form>
+
+        <div
+          style={{
+            marginTop: 18,
+            paddingTop: 14,
+            borderTop: '1px solid var(--border-subtle)',
+            textAlign: 'center',
+          }}
+        >
+          <a
+            href="/downloads/Biling-ISP-Glink.apk"
+            download="Biling-ISP-Glink.apk"
+            className="btn btn-secondary btn-sm"
+            style={{ width: '100%', justifyContent: 'center' }}
+          >
+            Unduh Aplikasi Android (.apk)
+          </a>
+        </div>
       </div>
     </main>
   );

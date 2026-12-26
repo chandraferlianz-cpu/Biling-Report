@@ -7,3 +7,5 @@ out/
 coverage/
 *.log
 .DS_Store
+apps/android/build/
+*.jks
