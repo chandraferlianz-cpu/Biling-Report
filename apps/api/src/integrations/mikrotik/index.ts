@@ -309,6 +309,8 @@ export interface PullSyncOptions {
   defaultPackageId?: string;
   updateExisting?: boolean;
   markMissingTerminated?: boolean;
+  deleteMissingWithoutInvoices?: boolean;
+  quietWhenUnchanged?: boolean;
 }
 
 export async function pullSyncSecretsFromMikrotik(
@@ -317,6 +319,8 @@ export async function pullSyncSecretsFromMikrotik(
 ) {
   const updateExisting = options.updateExisting ?? true;
   const markMissingTerminated = options.markMissingTerminated ?? true;
+  const deleteMissingWithoutInvoices = options.deleteMissingWithoutInvoices ?? true;
+  const quietWhenUnchanged = options.quietWhenUnchanged ?? false;
 
   const router = await prisma.router.findUniqueOrThrow({ where: { id: routerId } });
   const allPackages = await prisma.package.findMany({ orderBy: { price: 'asc' } });
@@ -344,9 +348,11 @@ export async function pullSyncSecretsFromMikrotik(
   let unchanged = 0;
   let skippedVpn = 0;
   let markedTerminated = 0;
+  let deletedMissing = 0;
   const importedUsernames: string[] = [];
   const updatedUsernames: string[] = [];
   const terminatedUsernames: string[] = [];
+  const deletedUsernames: string[] = [];
   const seenUsernames = new Set<string>();
 
   for (const secret of secrets) {
@@ -366,7 +372,7 @@ export async function pullSyncSecretsFromMikrotik(
       continue;
     }
 
-    seenUsernames.add(secret.name);
+    seenUsernames.add(secret.name.trim().toLowerCase());
 
     const isIsolated =
       secret.disabled || profLower === router.isolirProfile.toLowerCase();
@@ -499,24 +505,41 @@ export async function pullSyncSecretsFromMikrotik(
     importedUsernames.push(secret.name);
   }
 
-  // Tandai pelanggan di DB yang secret-nya sudah dihapus di MikroTik sebagai TERMINATED
+  // Bersihkan atau tandai TERMINATED pelanggan di DB yang secret-nya sudah tidak ada di MikroTik
   if (markMissingTerminated) {
     const dbCustomers = await prisma.customer.findMany({
-      where: {
-        routerId: router.id,
-        status: { not: 'TERMINATED' },
+      where: { routerId: router.id },
+      select: {
+        id: true,
+        pppoeUsername: true,
+        status: true,
+        _count: { select: { invoices: true } },
       },
-      select: { id: true, pppoeUsername: true },
     });
 
     for (const c of dbCustomers) {
-      if (!seenUsernames.has(c.pppoeUsername)) {
-        await prisma.customer.update({
-          where: { id: c.id },
-          data: { status: 'TERMINATED' },
-        });
-        markedTerminated += 1;
-        terminatedUsernames.push(c.pppoeUsername);
+      if (!seenUsernames.has(c.pppoeUsername.trim().toLowerCase())) {
+        if (deleteMissingWithoutInvoices && c._count.invoices === 0) {
+          // Belum pernah ada riwayat tagihan -> hapus bersih agar 100% sinkron dengan MikroTik
+          await prisma.$transaction(async (tx) => {
+            await tx.notificationLog.deleteMany({ where: { customerId: c.id } });
+            await tx.mikrotikSyncLog.updateMany({
+              where: { customerId: c.id },
+              data: { customerId: null },
+            });
+            await tx.customer.delete({ where: { id: c.id } });
+          });
+          deletedMissing += 1;
+          deletedUsernames.push(c.pppoeUsername);
+        } else if (c.status !== 'TERMINATED') {
+          // Punya riwayat tagihan/keuangan -> tandai TERMINATED agar laporan keuangan tetap utuh
+          await prisma.customer.update({
+            where: { id: c.id },
+            data: { status: 'TERMINATED' },
+          });
+          markedTerminated += 1;
+          terminatedUsernames.push(c.pppoeUsername);
+        }
       }
     }
   }
@@ -536,24 +559,30 @@ export async function pullSyncSecretsFromMikrotik(
     skipped: unchanged,
     skippedVpn,
     markedTerminated,
+    deletedMissing,
     importedUsernames,
     updatedUsernames,
     terminatedUsernames,
+    deletedUsernames,
   };
 
-  await recordSyncLog({
-    routerId: router.id,
-    action: 'PULL_SYNC',
-    status: 'SUCCESS',
-    payload: {
-      totalFound: secrets.length,
-      imported,
-      updated,
-      unchanged,
-      skippedVpn,
-      markedTerminated,
-    },
-  });
+  const hasChanges = imported > 0 || updated > 0 || markedTerminated > 0 || deletedMissing > 0;
+  if (!quietWhenUnchanged || hasChanges) {
+    await recordSyncLog({
+      routerId: router.id,
+      action: 'PULL_SYNC',
+      status: 'SUCCESS',
+      payload: {
+        totalFound: secrets.length,
+        imported,
+        updated,
+        unchanged,
+        skippedVpn,
+        markedTerminated,
+        deletedMissing,
+      },
+    });
+  }
 
   return summary;
 }

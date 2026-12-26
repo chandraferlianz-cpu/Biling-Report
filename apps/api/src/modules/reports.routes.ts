@@ -89,7 +89,12 @@ router.get('/dashboard', async (req, res, next) => {
         include: {
           _count: {
             select: {
-              customers: scope.restricted ? { where: customerWhere } : true,
+              customers: {
+                where: {
+                  ...customerWhere,
+                  status: { not: 'TERMINATED' },
+                },
+              },
             },
           },
         },
@@ -204,7 +209,8 @@ router.get('/dashboard', async (req, res, next) => {
         assignedCustomerCount: scope.customerIds?.length ?? null,
       },
       kpi: {
-        totalCustomers: Object.values(statusMap).reduce((a, b) => a + b, 0),
+        totalCustomers:
+          (statusMap.ACTIVE ?? 0) + (statusMap.ISOLATED ?? 0) + (statusMap.SUSPENDED ?? 0),
         activeCustomers: statusMap.ACTIVE ?? 0,
         isolatedCustomers: statusMap.ISOLATED ?? 0,
         onlinePppoe: totalOnlineSessions,

@@ -18,7 +18,11 @@ async function main() {
       console.log(`   Baru di-import     : ${r.imported}`);
       console.log(`   Diperbarui (update): ${r.updated}`);
       console.log(`   Tidak berubah      : ${r.unchanged}`);
-      console.log(`   Dihapus->TERMINATED: ${r.markedTerminated}\n`);
+      console.log(`   Dihapus bersih     : ${r.deletedMissing}`);
+      if (r.deletedUsernames && r.deletedUsernames.length > 0) {
+        console.log(`     -> ${r.deletedUsernames.join(', ')}`);
+      }
+      console.log(`   Ditandai TERMINATED: ${r.markedTerminated}\n`);
     }
   }
 

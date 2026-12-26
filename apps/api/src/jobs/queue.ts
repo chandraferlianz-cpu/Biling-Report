@@ -4,10 +4,16 @@ import IORedis from 'ioredis';
 import { env } from '../config/env';
 import { generateMonthlyInvoices, runAutoIsolirJob, sendDueDateReminders } from './billing-engine';
 import { startBandwidthSampler } from './bandwidth-monitor';
-import { isolateCustomerOnMikrotik, syncCustomerToMikrotik, unisolateCustomerOnMikrotik } from '../integrations/mikrotik';
+import {
+  isolateCustomerOnMikrotik,
+  pullSyncAllRouters,
+  syncCustomerToMikrotik,
+  unisolateCustomerOnMikrotik,
+} from '../integrations/mikrotik';
 
 let mikrotikQueue: Queue | null = null;
 let mikrotikWorker: Worker | null = null;
+let pullSyncRunning = false;
 
 export function initBackgroundWorkers() {
   // 1. Setup BullMQ + Redis untuk antrean sinkronisasi MikroTik (dengan retry otomatis)
@@ -86,6 +92,24 @@ export function initBackgroundWorkers() {
         await sendDueDateReminders(3);
       } catch (err) {
         console.error('[CRON] Gagal pengingat WA:', err);
+      }
+    });
+
+    // Setiap 10 menit -> sinkronisasi otomatis PPPoE MikroTik -> Database Biling (termasuk hapus klien yang sudah dihapus di Winbox)
+    cron.schedule('*/10 * * * *', async () => {
+      if (pullSyncRunning) return;
+      pullSyncRunning = true;
+      try {
+        await pullSyncAllRouters({
+          updateExisting: true,
+          markMissingTerminated: true,
+          deleteMissingWithoutInvoices: true,
+          quietWhenUnchanged: true,
+        });
+      } catch (err) {
+        console.error('[CRON] Gagal auto pull-sync MikroTik:', err);
+      } finally {
+        pullSyncRunning = false;
       }
     });
   }
