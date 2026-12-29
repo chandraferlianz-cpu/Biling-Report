@@ -1,0 +1,22 @@
+services:
+  waha:
+    image: devlikeapro/waha:noweb-arm
+    container_name: biling-report-waha
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3005:3000"
+    environment:
+      - WHATSAPP_DEFAULT_ENGINE=NOWEB
+      - WHATSAPP_START_SESSION=${WAHA_SESSION:-default}
+      - WAHA_NOWEB_WA_VERSION=auto-web
+      - WAHA_API_KEY=${WAHA_API_KEY:-biling_waha_secret_2027}
+      - WAHA_DASHBOARD_ENABLED=true
+      - WAHA_DASHBOARD_USERNAME=admin
+      - WAHA_DASHBOARD_PASSWORD=${WAHA_API_KEY:-biling_waha_secret_2027}
+      - WHATSAPP_RESTART_ALL_SESSIONS=true
+      - TZ=Asia/Jakarta
+    volumes:
+      - biling_waha_sessions:/app/.sessions
+
+volumes:
+  biling_waha_sessions:

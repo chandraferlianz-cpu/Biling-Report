@@ -9,6 +9,50 @@ function normalizeIndonesianPhone(phone: string): string {
   return `62${digits}`;
 }
 
+export function isValidWhatsAppPhone(phone: string): boolean {
+  const digits = (phone || '').replace(/\D/g, '');
+  if (digits.length < 9 || digits.length > 15) return false;
+  // Lewati nomor placeholder bawaan hasil import MikroTik agar tidak memicu blokir spam WA
+  if (
+    digits === '081200000000' ||
+    digits === '6281200000000' ||
+    /^0+$/.test(digits) ||
+    /^(08|628)0{6,}$/.test(digits)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+// Antrean berurutan dengan jeda acak 3.5–5.5 detik agar pengiriman massal aman dari blokir spam WhatsApp
+let sendChain: Promise<void> = Promise.resolve();
+let lastRealSendAt = 0;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function enqueueRateLimited<T>(task: () => Promise<T>, bypassDelay = false): Promise<T> {
+  const run = async () => {
+    if (!bypassDelay && env.WHATSAPP_PROVIDER !== 'simulator') {
+      const minGapMs = 3500 + Math.floor(Math.random() * 2000); // 3.5 - 5.5 detik
+      const elapsed = Date.now() - lastRealSendAt;
+      if (lastRealSendAt > 0 && elapsed < minGapMs) {
+        await sleep(minGapMs - elapsed);
+      }
+      lastRealSendAt = Date.now();
+    }
+    return task();
+  };
+
+  const result = sendChain.then(run, run);
+  sendChain = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
 export function formatRupiah(amount: number): string {
   return new Intl.NumberFormat('id-ID', {
     style: 'currency',
@@ -120,7 +164,7 @@ async function dispatchToProvider(phone: string, message: string): Promise<{ pro
         ...(env.WAHA_API_KEY ? { 'X-Api-Key': env.WAHA_API_KEY } : {}),
       },
       body: JSON.stringify({
-        session: env.WAHA_SESSION,
+        session: env.WAHA_SESSION || 'default',
         chatId: `${target}@c.us`,
         text: message,
       }),
@@ -135,6 +179,13 @@ async function dispatchToProvider(phone: string, message: string): Promise<{ pro
     provider: 'simulator',
     response: JSON.stringify({ ok: true, simulated: true, to: target }),
   };
+}
+
+export async function sendDirectTestWhatsApp(phone: string, message: string) {
+  if (!isValidWhatsAppPhone(phone)) {
+    throw new Error('Nomor WhatsApp tujuan tidak valid (minimal 9 digit angka asli).');
+  }
+  return enqueueRateLimited(() => dispatchToProvider(phone, message), true);
 }
 
 export async function sendWhatsAppNotification(params: {
@@ -155,8 +206,19 @@ export async function sendWhatsAppNotification(params: {
     },
   });
 
+  if (env.WHATSAPP_PROVIDER !== 'simulator' && !isValidWhatsAppPhone(params.phone)) {
+    return prisma.notificationLog.update({
+      where: { id: log.id },
+      data: {
+        status: 'FAILED',
+        providerName: env.WHATSAPP_PROVIDER,
+        providerResponse: 'Dilewati otomatis: nomor WA pelanggan masih kosong/placeholder (081200000000).',
+      },
+    });
+  }
+
   try {
-    const result = await dispatchToProvider(params.phone, params.message);
+    const result = await enqueueRateLimited(() => dispatchToProvider(params.phone, params.message));
     return await prisma.notificationLog.update({
       where: { id: log.id },
       data: {

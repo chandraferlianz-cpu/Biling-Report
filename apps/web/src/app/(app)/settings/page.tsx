@@ -16,6 +16,7 @@ import {
   CheckCircle2,
   RefreshCw,
   UserCheck,
+  MessageSquare,
 } from 'lucide-react';
 import {
   apiFetch,
@@ -25,6 +26,7 @@ import {
   getStoredUser,
 } from '@/lib/api';
 import { Modal } from '@/components/Modal';
+import { WhatsappGatewayTab } from '@/components/WhatsappGatewayTab';
 
 type UserRole = 'OWNER' | 'ADMIN' | 'CASHIER' | 'TECHNICIAN';
 
@@ -100,7 +102,7 @@ export default function SettingsPage() {
     currentUser?.role === 'OWNER' || currentUser?.role === 'ADMIN';
   const isOwner = currentUser?.role === 'OWNER';
 
-  const [tab, setTab] = useState<'users' | 'password' | 'isp'>('users');
+  const [tab, setTab] = useState<'users' | 'password' | 'isp' | 'whatsapp'>('users');
   const [banner, setBanner] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
 
   // State Manajemen User
@@ -681,7 +683,22 @@ export default function SettingsPage() {
           <Building2 size={14} style={{ marginRight: 6, verticalAlign: 'text-bottom' }} />
           Profil ISP & Sistem
         </button>
+        {canManageUsers && (
+          <button
+            type="button"
+            className={`tab-btn ${tab === 'whatsapp' ? 'active' : ''}`}
+            onClick={() => setTab('whatsapp')}
+          >
+            <MessageSquare size={14} style={{ marginRight: 6, verticalAlign: 'text-bottom' }} />
+            WhatsApp Gateway
+          </button>
+        )}
       </div>
+
+      {/* === TAB WHATSAPP GATEWAY (WAHA / FONNTE / WABLAS) === */}
+      {tab === 'whatsapp' && canManageUsers && (
+        <WhatsappGatewayTab onNotify={setBanner} />
+      )}
 
       {/* === TAB 1: MANAJEMEN USER === */}
       {tab === 'users' && canManageUsers && (
