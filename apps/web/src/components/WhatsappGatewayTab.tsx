@@ -162,13 +162,16 @@ export function WhatsappGatewayTab({
   async function handleStartSession() {
     setBusy('start');
     setQrError('');
+    setQrDataUrl(null);
     try {
       const res = await apiFetch<{ message: string; waha: WahaStatus }>('/settings/whatsapp/start', {
         method: 'POST',
       });
       onNotify({ type: 'success', text: `${res.message} (status: ${res.waha.status}).` });
       await loadStatus(true);
-      if (res.waha.status === 'SCAN_QR_CODE' || res.waha.status === 'STARTING') {
+      if (res.waha.status === 'SCAN_QR_CODE') {
+        await fetchQr();
+      } else if (res.waha.status === 'STARTING') {
         setTimeout(() => {
           void fetchQr();
         }, 1500);
@@ -319,10 +322,14 @@ export function WhatsappGatewayTab({
                         onClick={handleStartSession}
                       >
                         <Play size={13} />
-                        {busy === 'start' ? 'Memulai...' : 'Mulai Sesi'}
+                        {busy === 'start'
+                          ? 'Memulai ulang...'
+                          : wahaStatus === 'FAILED'
+                            ? 'Restart Sesi & Buat QR Baru'
+                            : 'Mulai Sesi'}
                       </button>
                     )}
-                    {wahaStatus !== 'WORKING' && (
+                    {wahaStatus !== 'WORKING' && wahaStatus !== 'FAILED' && (
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
@@ -346,6 +353,15 @@ export function WhatsappGatewayTab({
                     )}
                   </div>
                 </div>
+
+                {wahaStatus === 'FAILED' && (
+                  <div className="alert alert-warning" style={{ marginBottom: 0, display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                    <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+                    <div style={{ fontSize: 12.5 }}>
+                      Sesi WAHA berstatus <strong>FAILED</strong> (biasanya karena QR sebelumnya kadaluarsa setelah &gt; 2 menit belum di-scan, atau sesi lama terputus). Klik tombol <strong>Restart Sesi &amp; Buat QR Baru</strong> di atas untuk membuat QR baru.
+                    </div>
+                  </div>
+                )}
 
                 {wahaStatus === 'WORKING' && (
                   <div className="alert alert-success" style={{ marginBottom: 0, display: 'flex', alignItems: 'center', gap: 8 }}>

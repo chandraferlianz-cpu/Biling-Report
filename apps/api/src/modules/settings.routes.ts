@@ -237,30 +237,74 @@ router.patch('/whatsapp', requireRoles('OWNER', 'ADMIN'), async (req, res, next)
   }
 });
 
-router.post('/whatsapp/start', requireRoles('OWNER', 'ADMIN'), async (_req, res, next) => {
+router.post('/whatsapp/start', requireRoles('OWNER', 'ADMIN'), async (_req, res) => {
   try {
     const session = env.WAHA_SESSION || 'default';
     const base = wahaBaseUrl();
+    const enc = encodeURIComponent(session);
 
-    // Coba mulai sesi existing, fallback buat sesi baru jika belum ada
-    let r = await fetch(`${base}/api/sessions/${encodeURIComponent(session)}/start`, {
-      method: 'POST',
-      headers: wahaHeaders({ 'Content-Type': 'application/json' }),
-    });
-    if (r.status === 404) {
-      r = await fetch(`${base}/api/sessions/start`, {
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const current = await fetchWahaSessionStatus();
+
+    let r: Response;
+    if (current.status === 'FAILED' || current.status === 'STARTING' || current.status === 'SCAN_QR_CODE') {
+      // Di WAHA, sesi berstatus FAILED (misal QR kadaluarsa > 2 menit) harus di-restart, bukan /start
+      r = await fetch(`${base}/api/sessions/${enc}/restart`, {
         method: 'POST',
         headers: wahaHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ name: session }),
       });
+    } else {
+      r = await fetch(`${base}/api/sessions/${enc}/start`, {
+        method: 'POST',
+        headers: wahaHeaders({ 'Content-Type': 'application/json' }),
+      });
+      if (r.status === 404) {
+        r = await fetch(`${base}/api/sessions/start`, {
+          method: 'POST',
+          headers: wahaHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ name: session }),
+        });
+      }
     }
+
     const text = await r.text();
     if (!r.ok && r.status !== 422) {
-      res.status(502).json({ error: `Gagal memulai sesi WAHA (${r.status}): ${text.slice(0, 250)}` });
+      res.status(502).json({ error: `Gagal memulai/restart sesi WAHA (${r.status}): ${text.slice(0, 250)}` });
       return;
     }
-    const status = await fetchWahaSessionStatus();
-    res.json({ message: 'Sesi WAHA dimulai', waha: status });
+
+    // Tunggu sebentar hingga WAHA berpindah dari STARTING -> SCAN_QR_CODE / WORKING
+    let status = await fetchWahaSessionStatus();
+    for (let i = 0; i < 6 && (status.status === 'STARTING' || status.status === 'STOPPED'); i += 1) {
+      await sleep(800);
+      status = await fetchWahaSessionStatus();
+    }
+
+    // Jika masih FAILED setelah restart, bersihkan auth lama via logout lalu start ulang
+    if (status.status === 'FAILED') {
+      await fetch(`${base}/api/sessions/${enc}/logout`, {
+        method: 'POST',
+        headers: wahaHeaders(),
+      }).catch(() => {});
+      await sleep(600);
+      await fetch(`${base}/api/sessions/${enc}/start`, {
+        method: 'POST',
+        headers: wahaHeaders({ 'Content-Type': 'application/json' }),
+      }).catch(() => {});
+      for (let i = 0; i < 6; i += 1) {
+        await sleep(800);
+        status = await fetchWahaSessionStatus();
+        if (status.status === 'SCAN_QR_CODE' || status.status === 'WORKING') break;
+      }
+    }
+
+    res.json({
+      message:
+        current.status === 'FAILED'
+          ? 'Sesi WAHA di-restart untuk membuat QR baru'
+          : 'Sesi WAHA dimulai',
+      waha: status,
+    });
   } catch (err) {
     res.status(502).json({
       error: err instanceof Error ? err.message : 'WAHA tidak dapat dihubungi',
