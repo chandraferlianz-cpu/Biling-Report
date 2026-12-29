@@ -10,6 +10,12 @@ import {
 } from '../integrations/mikrotik';
 import { enqueueMikrotikRetry } from '../jobs/queue';
 import { assertCustomerAllowed, getUserCustomerScope } from '../lib/customer-scope';
+import {
+  cleanAddress,
+  cleanIndonesianPhone,
+  matchExcelContactsToMikrotik,
+  parseExcelContacts,
+} from '../utils/excel-contact-import';
 
 const router = Router();
 router.use(requireAuth);
@@ -121,6 +127,151 @@ router.post('/', requireRoles('OWNER', 'ADMIN', 'TECHNICIAN'), async (req, res, 
     next(err);
   }
 });
+
+const importContactsPreviewSchema = z.object({
+  fileBase64: z.string().min(20, 'File Excel tidak valid atau kosong'),
+});
+
+const importContactsApplySchema = z.object({
+  updates: z
+    .array(
+      z.object({
+        customerId: z.string().uuid(),
+        phoneWa: z.string().trim().optional().nullable(),
+        address: z.string().trim().optional().nullable(),
+      }),
+    )
+    .min(1, 'Pilih minimal 1 pelanggan untuk diperbarui')
+    .max(1000),
+});
+
+router.post(
+  '/import-contacts/preview',
+  requireRoles('OWNER', 'ADMIN'),
+  async (req, res, next) => {
+    try {
+      const body = importContactsPreviewSchema.parse(req.body);
+      const rawBase64 = body.fileBase64.includes(',')
+        ? body.fileBase64.slice(body.fileBase64.indexOf(',') + 1)
+        : body.fileBase64;
+      const buffer = Buffer.from(rawBase64.trim(), 'base64');
+
+      if (buffer.length < 100) {
+        res.status(400).json({ error: 'File Excel tidak valid atau rusak.' });
+        return;
+      }
+      if (buffer.length > 4 * 1024 * 1024) {
+        res.status(400).json({ error: 'Ukuran file maksimal 4 MB.' });
+        return;
+      }
+
+      const { sheetName, rows } = await parseExcelContacts(buffer);
+
+      const dbCustomers = await prisma.customer.findMany({
+        where: { status: { not: 'TERMINATED' } },
+        select: {
+          id: true,
+          customerCode: true,
+          fullName: true,
+          pppoeUsername: true,
+          phoneWa: true,
+          address: true,
+          status: true,
+          router: { select: { name: true, areaPop: true } },
+        },
+      });
+
+      const preview = matchExcelContactsToMikrotik(
+        sheetName,
+        rows,
+        dbCustomers.map((c) => ({
+          id: c.id,
+          customerCode: c.customerCode,
+          fullName: c.fullName,
+          pppoeUsername: c.pppoeUsername,
+          phoneWa: c.phoneWa,
+          address: c.address,
+          status: c.status,
+          routerName: c.router.name,
+          areaPop: c.router.areaPop,
+        })),
+      );
+
+      res.json(preview);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+router.post(
+  '/import-contacts/apply',
+  requireRoles('OWNER', 'ADMIN'),
+  async (req, res, next) => {
+    try {
+      const body = importContactsApplySchema.parse(req.body);
+
+      const result = await prisma.$transaction(async (tx) => {
+        const requestedIds = body.updates.map((u) => u.customerId);
+        const existingRows = await tx.customer.findMany({
+          where: {
+            id: { in: requestedIds },
+            status: { not: 'TERMINATED' },
+          },
+          select: { id: true, phoneWa: true, address: true },
+        });
+        const existingMap = new Map(existingRows.map((r) => [r.id, r]));
+
+        let updatedCount = 0;
+        let skippedCount = 0;
+
+        for (const item of body.updates) {
+          const current = existingMap.get(item.customerId);
+          if (!current) {
+            skippedCount += 1;
+            continue;
+          }
+
+          const data: { phoneWa?: string; address?: string } = {};
+
+          if (item.phoneWa) {
+            const { phone } = cleanIndonesianPhone(item.phoneWa);
+            if (phone && phone !== current.phoneWa) {
+              data.phoneWa = phone;
+            }
+          }
+
+          if (item.address) {
+            const cleanedAddr = cleanAddress(item.address);
+            if (cleanedAddr && cleanedAddr !== current.address) {
+              data.address = cleanedAddr;
+            }
+          }
+
+          if (Object.keys(data).length === 0) {
+            skippedCount += 1;
+            continue;
+          }
+
+          await tx.customer.update({
+            where: { id: current.id },
+            data,
+          });
+          updatedCount += 1;
+        }
+
+        return { updatedCount, skippedCount };
+      });
+
+      res.json({
+        message: `Berhasil memperbarui No. WA & Alamat untuk ${result.updatedCount} pelanggan PPPoE MikroTik.`,
+        ...result,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 router.patch('/:id', requireRoles('OWNER', 'ADMIN', 'TECHNICIAN'), async (req, res, next) => {
   try {

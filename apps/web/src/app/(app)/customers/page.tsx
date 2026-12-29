@@ -1,11 +1,12 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, RefreshCw, ShieldAlert, ShieldCheck, Search, Package as PackageIcon, Pencil, Trash2 } from 'lucide-react';
-import { apiFetch, formatDateTime, formatRupiah } from '@/lib/api';
+import { Plus, RefreshCw, ShieldAlert, ShieldCheck, Search, Package as PackageIcon, Pencil, Trash2, FileSpreadsheet } from 'lucide-react';
+import { apiFetch, formatDateTime, formatRupiah, getStoredUser } from '@/lib/api';
 import { Modal } from '@/components/Modal';
 import { Pagination } from '@/components/Pagination';
 import { LiveStatusBadge, useLiveMikrotikSessions } from '@/components/LiveStatusBadge';
+import { ImportContactsModal } from '@/components/ImportContactsModal';
 
 interface RouterItem {
   id: string;
@@ -80,7 +81,14 @@ export default function CustomersPage() {
 
   const [openAddCustomer, setOpenAddCustomer] = useState(false);
   const [openAddPackage, setOpenAddPackage] = useState(false);
+  const [openImportContacts, setOpenImportContacts] = useState(false);
+  const [canImportContacts, setCanImportContacts] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<CustomerItem | null>(null);
+
+  useEffect(() => {
+    const user = getStoredUser();
+    setCanImportContacts(user?.role === 'OWNER' || user?.role === 'ADMIN');
+  }, []);
   const [editError, setEditError] = useState('');
   const [deletingCustomer, setDeletingCustomer] = useState<CustomerItem | null>(null);
   const [deleteFromMikrotik, setDeleteFromMikrotik] = useState(false);
@@ -354,6 +362,17 @@ export default function CustomersPage() {
           </p>
         </div>
         <div className="actions-row">
+          {canImportContacts && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setOpenImportContacts(true)}
+              id="btn-open-import-contacts"
+            >
+              <FileSpreadsheet size={15} />
+              Import WA & Alamat (Excel)
+            </button>
+          )}
           <button type="button" className="btn btn-secondary" onClick={() => setOpenAddPackage(true)}>
             <PackageIcon size={15} />
             Tambah Paket
@@ -1127,6 +1146,15 @@ export default function CustomersPage() {
           </div>
         )}
       </Modal>
+
+      <ImportContactsModal
+        open={openImportContacts}
+        onClose={() => setOpenImportContacts(false)}
+        onApplied={(msg) => {
+          setBanner({ type: 'success', text: msg });
+          loadAll();
+        }}
+      />
     </div>
   );
 }
