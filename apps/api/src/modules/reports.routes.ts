@@ -87,15 +87,21 @@ router.get('/dashboard', async (req, res, next) => {
       prisma.router.findMany({
         where: { isActive: true },
         include: {
-          _count: {
-            select: {
-              customers: {
-                where: {
-                  ...customerWhere,
-                  status: { not: 'TERMINATED' },
-                },
-              },
+          customers: {
+            where: {
+              ...customerWhere,
+              status: { not: 'TERMINATED' },
             },
+            select: {
+              id: true,
+              customerCode: true,
+              fullName: true,
+              pppoeUsername: true,
+              status: true,
+              phoneWa: true,
+              address: true,
+            },
+            orderBy: { pppoeUsername: 'asc' },
           },
         },
       }),
@@ -127,7 +133,7 @@ router.get('/dashboard', async (req, res, next) => {
       scopedUsernames.map((u) => `${u.routerId}:${u.pppoeUsername.toLowerCase()}`),
     );
 
-    // Hitung sesi online PPPoE dari router aktif
+    // Hitung sesi online & daftar pelanggan offline PPPoE dari router aktif
     let totalOnlineSessions = 0;
     const routerSummaries = await Promise.all(
       routers.map(async (r) => {
@@ -137,6 +143,12 @@ router.get('/dashboard', async (req, res, next) => {
           const filteredActive = scope.restricted
             ? active.filter((s) => allowedKeys.has(`${r.id}:${(s.name || '').toLowerCase()}`))
             : active;
+          const onlineSet = new Set(
+            filteredActive.map((s) => (s.name || '').trim().toLowerCase()).filter(Boolean),
+          );
+          const offlineCustomers = r.customers.filter(
+            (c) => !onlineSet.has(c.pppoeUsername.trim().toLowerCase()),
+          );
           totalOnlineSessions += filteredActive.length;
           return {
             id: r.id,
@@ -145,8 +157,10 @@ router.get('/dashboard', async (req, res, next) => {
             protocol: r.protocol,
             status: 'ONLINE',
             rosVersion: r.rosVersion || '7.x',
-            totalCustomers: r._count.customers,
+            totalCustomers: r.customers.length,
             onlineCount: filteredActive.length,
+            offlineCount: offlineCustomers.length,
+            offlineCustomers,
           };
         } catch {
           return {
@@ -156,8 +170,10 @@ router.get('/dashboard', async (req, res, next) => {
             protocol: r.protocol,
             status: 'OFFLINE',
             rosVersion: r.rosVersion || '-',
-            totalCustomers: r._count.customers,
+            totalCustomers: r.customers.length,
             onlineCount: 0,
+            offlineCount: r.customers.length,
+            offlineCustomers: r.customers,
           };
         }
       }),

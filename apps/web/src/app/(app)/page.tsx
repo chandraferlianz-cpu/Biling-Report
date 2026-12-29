@@ -5,6 +5,9 @@ import Link from 'next/link';
 import {
   Users,
   Wifi,
+  WifiOff,
+  Copy,
+  Check,
   TrendingUp,
   AlertTriangle,
   RefreshCw,
@@ -14,6 +17,30 @@ import {
 import { apiFetch, formatDateTime, formatRupiah, METHOD_LABELS, MONTH_NAMES } from '@/lib/api';
 import { TrendChart, TrendPoint } from '@/components/TrendChart';
 import { BandwidthTrendCard } from '@/components/BandwidthTrendCard';
+import { Modal } from '@/components/Modal';
+
+interface OfflineCustomerItem {
+  id: string;
+  customerCode: string;
+  fullName: string;
+  pppoeUsername: string;
+  status: string;
+  phoneWa: string;
+  address: string;
+}
+
+interface DashboardRouterSummary {
+  id: string;
+  name: string;
+  areaPop: string;
+  protocol: string;
+  status: string;
+  rosVersion: string;
+  totalCustomers: number;
+  onlineCount: number;
+  offlineCount?: number;
+  offlineCustomers?: OfflineCustomerItem[];
+}
 
 interface DashboardData {
   period: { month: number; year: number };
@@ -32,16 +59,7 @@ interface DashboardData {
     unpaidInvoiceCount: number;
     failedSyncCount: number;
   };
-  routers: Array<{
-    id: string;
-    name: string;
-    areaPop: string;
-    protocol: string;
-    status: string;
-    rosVersion: string;
-    totalCustomers: number;
-    onlineCount: number;
-  }>;
+  routers: DashboardRouterSummary[];
   monthlyTrend: TrendPoint[];
   recentPayments: Array<{
     id: string;
@@ -60,6 +78,8 @@ export default function DashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [selectedOfflineRouter, setSelectedOfflineRouter] = useState<DashboardRouterSummary | null>(null);
+  const [copiedOffline, setCopiedOffline] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -208,39 +228,70 @@ export default function DashboardPage() {
             </Link>
           </div>
           <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {data!.routers.map((r) => (
-              <div
-                key={r.id}
-                style={{
-                  padding: 13,
-                  borderRadius: 10,
-                  border: '1px solid var(--border-subtle)',
-                  background: 'var(--bg-canvas)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 10,
-                }}
-              >
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <RouterIcon size={14} color="var(--brand)" />
-                    <span>{r.name}</span>
+            {data!.routers.map((r) => {
+              const offlineList = r.offlineCustomers ?? [];
+              const offlineCount = r.offlineCount ?? Math.max(0, r.totalCustomers - r.onlineCount);
+              return (
+                <div
+                  key={r.id}
+                  style={{
+                    padding: 13,
+                    borderRadius: 10,
+                    border: '1px solid var(--border-subtle)',
+                    background: 'var(--bg-canvas)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <RouterIcon size={14} color="var(--brand)" />
+                      <span>{r.name}</span>
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                      {r.areaPop} • {r.rosVersion}
+                    </div>
                   </div>
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                    {r.areaPop} • {r.rosVersion}
+                  <div style={{ textAlign: 'right' }}>
+                    <span className={`badge ${r.status === 'ONLINE' ? 'badge-success' : 'badge-danger'}`}>
+                      {r.status}
+                    </span>
+                    <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 4 }}>
+                      {r.onlineCount} / {r.totalCustomers} online
+                    </div>
+                    {offlineCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCopiedOffline(false);
+                          setSelectedOfflineRouter(r);
+                        }}
+                        style={{
+                          marginTop: 5,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          color: '#b91c1c',
+                          background: '#fee2e2',
+                          border: '1px solid #fecaca',
+                          borderRadius: 999,
+                          padding: '2px 9px',
+                          cursor: 'pointer',
+                        }}
+                        title={`Lihat daftar ${offlineList.length || offlineCount} PPPoE offline di ${r.name}`}
+                      >
+                        <WifiOff size={11} />
+                        {offlineCount} offline (lihat)
+                      </button>
+                    )}
                   </div>
                 </div>
-                <div style={{ textAlign: 'right' }}>
-                  <span className={`badge ${r.status === 'ONLINE' ? 'badge-success' : 'badge-danger'}`}>
-                    {r.status}
-                  </span>
-                  <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 4 }}>
-                    {r.onlineCount} / {r.totalCustomers} online
-                  </div>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </div>
@@ -298,6 +349,101 @@ export default function DashboardPage() {
           </table>
         </div>
       </div>
+
+      <Modal
+        open={Boolean(selectedOfflineRouter)}
+        title={
+          selectedOfflineRouter
+            ? `Daftar PPPoE Offline — ${selectedOfflineRouter.name} (${selectedOfflineRouter.offlineCustomers?.length ?? 0})`
+            : 'Daftar PPPoE Offline'
+        }
+        onClose={() => setSelectedOfflineRouter(null)}
+        maxWidth={780}
+        footer={
+          selectedOfflineRouter && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={async () => {
+                  const list = selectedOfflineRouter.offlineCustomers ?? [];
+                  const text = [
+                    `PPPoE Offline — ${selectedOfflineRouter.name} (${list.length} klien):`,
+                    ...list.map(
+                      (c, idx) =>
+                        `${idx + 1}. ${c.pppoeUsername} [${c.status}]${c.phoneWa && c.phoneWa !== '081200000000' ? ` - ${c.phoneWa}` : ''}${c.address ? ` (${c.address})` : ''}`,
+                    ),
+                  ].join('\n');
+                  await navigator.clipboard.writeText(text).catch(() => {});
+                  setCopiedOffline(true);
+                  setTimeout(() => setCopiedOffline(false), 2500);
+                }}
+              >
+                {copiedOffline ? <Check size={14} /> : <Copy size={14} />}
+                {copiedOffline ? 'Daftar Disalin!' : 'Salin Daftar ke WA'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => setSelectedOfflineRouter(null)}
+              >
+                Tutup
+              </button>
+            </div>
+          )
+        }
+      >
+        {selectedOfflineRouter && (
+          <div style={{ maxHeight: 420, overflow: 'auto' }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th style={{ width: 42 }}>No</th>
+                  <th>PPPoE Username</th>
+                  <th>Status</th>
+                  <th>No. WA</th>
+                  <th>Alamat</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(selectedOfflineRouter.offlineCustomers ?? []).map((c, idx) => (
+                  <tr key={c.id}>
+                    <td>{idx + 1}</td>
+                    <td>
+                      <div className="mono" style={{ fontWeight: 700 }}>{c.pppoeUsername}</div>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{c.customerCode}</div>
+                    </td>
+                    <td>
+                      <span
+                        className={`badge ${
+                          c.status === 'ISOLATED'
+                            ? 'badge-warning'
+                            : c.status === 'ACTIVE'
+                              ? 'badge-danger'
+                              : 'badge-neutral'
+                        }`}
+                      >
+                        {c.status === 'ISOLATED' ? 'ISOLIR' : c.status}
+                      </span>
+                    </td>
+                    <td className="mono" style={{ fontSize: 12 }}>
+                      {c.phoneWa && c.phoneWa !== '081200000000' ? c.phoneWa : '-'}
+                    </td>
+                    <td style={{ fontSize: 12 }}>{c.address || '-'}</td>
+                  </tr>
+                ))}
+                {(selectedOfflineRouter.offlineCustomers ?? []).length === 0 && (
+                  <tr>
+                    <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 20 }}>
+                      Semua pelanggan PPPoE di router ini sedang online.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }
