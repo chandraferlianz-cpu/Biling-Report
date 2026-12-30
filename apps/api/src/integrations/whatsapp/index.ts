@@ -240,3 +240,68 @@ export async function sendWhatsAppNotification(params: {
     });
   }
 }
+
+/**
+ * Antrekan pengiriman WhatsApp di background (non-blocking) agar aksi massal
+ * (generate tagihan, reminder H-3, pembayaran massal, auto-isolir) tidak terkena
+ * HTTP timeout (mis. 100 detik Cloudflare Tunnel) sambil tetap menjaga jeda anti-banned 3.5–5.5 detik.
+ */
+export async function queueWhatsAppNotification(params: {
+  customerId: string;
+  invoiceId?: string;
+  type: NotificationType;
+  phone: string;
+  message: string;
+}): Promise<{ queued: boolean; logId: string }> {
+  const log = await prisma.notificationLog.create({
+    data: {
+      customerId: params.customerId,
+      invoiceId: params.invoiceId,
+      type: params.type,
+      recipientPhone: params.phone,
+      messageBody: params.message,
+      status: 'QUEUED',
+    },
+  });
+
+  if (env.WHATSAPP_PROVIDER !== 'simulator' && !isValidWhatsAppPhone(params.phone)) {
+    await prisma.notificationLog.update({
+      where: { id: log.id },
+      data: {
+        status: 'FAILED',
+        providerName: env.WHATSAPP_PROVIDER,
+        providerResponse: 'Dilewati otomatis: nomor WA pelanggan masih kosong/placeholder (081200000000).',
+      },
+    });
+    return { queued: false, logId: log.id };
+  }
+
+  void enqueueRateLimited(() => dispatchToProvider(params.phone, params.message))
+    .then(async (result) => {
+      await prisma.notificationLog.update({
+        where: { id: log.id },
+        data: {
+          status: 'SENT',
+          providerName: result.provider,
+          providerResponse: result.response.slice(0, 1000),
+          sentAt: new Date(),
+        },
+      });
+    })
+    .catch(async (err) => {
+      const errMsg = err instanceof Error ? err.message : 'Gagal mengirim WhatsApp';
+      await prisma.notificationLog
+        .update({
+          where: { id: log.id },
+          data: {
+            status: 'FAILED',
+            providerName: env.WHATSAPP_PROVIDER,
+            providerResponse: errMsg.slice(0, 1000),
+          },
+        })
+        .catch(() => {});
+    });
+
+  return { queued: true, logId: log.id };
+}
+

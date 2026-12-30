@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { prisma } from '../lib/prisma';
 import { env } from '../config/env';
 import { isolateCustomerOnMikrotik, unisolateCustomerOnMikrotik } from '../integrations/mikrotik';
-import { buildWhatsAppMessage, sendWhatsAppNotification } from '../integrations/whatsapp';
+import { buildWhatsAppMessage, queueWhatsAppNotification } from '../integrations/whatsapp';
 
 const MONTH_NAMES = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
@@ -118,7 +118,7 @@ export async function generateMonthlyInvoices(options?: {
         dueDateLabel: formatIndonesianDate(dueDate),
         payUrl,
       });
-      await sendWhatsAppNotification({
+      await queueWhatsAppNotification({
         customerId: customer.id,
         invoiceId: invoice.id,
         type: 'INVOICE_NEW',
@@ -190,7 +190,7 @@ export async function runAutoIsolirJob() {
       dueDateLabel: formatIndonesianDate(inv.dueDate),
       payUrl,
     });
-    await sendWhatsAppNotification({
+    await queueWhatsAppNotification({
       customerId: inv.customerId,
       invoiceId: inv.id,
       type: 'ISOLATED',
@@ -235,7 +235,7 @@ export async function sendDueDateReminders(daysBefore = 3) {
       dueDateLabel: formatIndonesianDate(inv.dueDate),
       payUrl: `${env.WEB_URL}/pay/${inv.paymentToken}`,
     });
-    await sendWhatsAppNotification({
+    await queueWhatsAppNotification({
       customerId: inv.customerId,
       invoiceId: inv.id,
       type,
@@ -341,7 +341,7 @@ export async function settleInvoiceAndUnisolate(params: {
         paymentMethodLabel: methodLabels[params.method] || params.method,
       });
 
-      await sendWhatsAppNotification({
+      await queueWhatsAppNotification({
         customerId: invoice.customerId,
         invoiceId: invoice.id,
         type: 'RECEIPT',
@@ -642,7 +642,7 @@ export async function settleMultiMonthPayment(params: {
       `Hubungi kami di ${env.ISP_PHONE} jika membutuhkan bantuan.`,
     ].join('\n');
 
-    await sendWhatsAppNotification({
+    await queueWhatsAppNotification({
       customerId: customer.id,
       invoiceId: targetInvoices[0].id,
       type: 'RECEIPT',
