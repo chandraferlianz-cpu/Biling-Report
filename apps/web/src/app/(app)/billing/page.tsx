@@ -19,6 +19,7 @@ import { Modal } from '@/components/Modal';
 import { Pagination } from '@/components/Pagination';
 import { LiveStatusBadge, useLiveMikrotikSessions } from '@/components/LiveStatusBadge';
 import { ReceiptData, ThermalReceipt } from '@/components/ThermalReceipt';
+import { WaBillingTemplateModal } from '@/components/WaBillingTemplateModal';
 
 interface InvoiceItem {
   id: string;
@@ -117,6 +118,7 @@ export default function BillingPage() {
   const [multiMethod, setMultiMethod] = useState<'CASH' | 'BANK_TRANSFER'>('CASH');
   const [multiNotes, setMultiNotes] = useState('');
   const [multiSendWa, setMultiSendWa] = useState(true);
+  const [openWaTemplateModal, setOpenWaTemplateModal] = useState(false);
 
   async function loadData() {
     const qs = new URLSearchParams();
@@ -328,26 +330,6 @@ export default function BillingPage() {
       await loadData();
     } catch (err) {
       setBanner({ type: 'danger', text: err instanceof Error ? err.message : 'Gagal auto-isolir' });
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function runSendReminders() {
-    setBusy('reminders');
-    setBanner(null);
-    try {
-      const res = await apiFetch<{ sentCount: number }>('/invoices/send-reminders', {
-        method: 'POST',
-        body: JSON.stringify({ daysBefore: 3 }),
-      });
-      setBanner({
-        type: 'success',
-        text: `Pengingat WhatsApp berhasil dikirim ke ${res.sentCount} pelanggan yang mendekati/melewati jatuh tempo.`,
-      });
-      await loadData();
-    } catch (err) {
-      setBanner({ type: 'danger', text: err instanceof Error ? err.message : 'Gagal kirim pengingat WA' });
     } finally {
       setBusy(null);
     }
@@ -581,11 +563,11 @@ export default function BillingPage() {
           <button
             type="button"
             className="btn btn-secondary"
-            disabled={busy === 'reminders'}
-            onClick={runSendReminders}
+            onClick={() => setOpenWaTemplateModal(true)}
+            id="btn-open-wa-template"
           >
             <MessageSquare size={14} />
-            Pengingat WA
+            Penagihan WA (SOP)
           </button>
           <button
             type="button"
@@ -1322,6 +1304,17 @@ export default function BillingPage() {
       >
         {receiptData && <ThermalReceipt data={receiptData} />}
       </Modal>
+
+      {/* Modal Template Penagihan WA SOP & Pilih Klien */}
+      <WaBillingTemplateModal
+        open={openWaTemplateModal}
+        initialFilter="ALL_UNPAID"
+        onClose={() => setOpenWaTemplateModal(false)}
+        onSent={(msg) => {
+          setBanner({ type: 'success', text: msg });
+          void loadData();
+        }}
+      />
     </div>
   );
 }

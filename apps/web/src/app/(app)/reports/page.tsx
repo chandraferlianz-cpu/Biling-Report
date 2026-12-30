@@ -14,6 +14,7 @@ import {
   MONTH_NAMES,
 } from '@/lib/api';
 import { Pagination } from '@/components/Pagination';
+import { WaBillingTemplateModal } from '@/components/WaBillingTemplateModal';
 
 interface RevenueReport {
   summary: { totalRevenue: number; transactionCount: number };
@@ -212,6 +213,7 @@ export default function ReportsPage() {
   const [inlineUserLoading, setInlineUserLoading] = useState(false);
   const [inlineSubTab, setInlineSubTab] = useState<'payments' | 'clients'>('payments');
   const [inlineClientFilter, setInlineClientFilter] = useState<'ALL' | 'PAID' | 'UNPAID'>('ALL');
+  const [openWaTemplateModal, setOpenWaTemplateModal] = useState(false);
 
   useEffect(() => {
     const u = getStoredUser();
@@ -1033,8 +1035,17 @@ export default function ReportsPage() {
           </div>
 
           <div className="card">
-            <div className="card-header">
+            <div className="card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
               <h2 className="card-title">Daftar Piutang Pelanggan ({formatRupiah(arrears.totalArrears)})</h2>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => setOpenWaTemplateModal(true)}
+                id="btn-open-wa-template-from-arrears"
+              >
+                <MessageSquare size={14} />
+                Penagihan WA (Template SOP)
+              </button>
             </div>
             <div className="table-wrap">
               <table className="data-table">
@@ -1158,6 +1169,15 @@ export default function ReportsPage() {
           </div>
         </>
       )}
+
+      <WaBillingTemplateModal
+        open={openWaTemplateModal}
+        initialFilter="OVERDUE"
+        onClose={() => setOpenWaTemplateModal(false)}
+        onSent={(msg) => {
+          setBanner({ type: 'success', text: msg });
+        }}
+      />
     </div>
   );
 }

@@ -9,9 +9,34 @@ import {
   runAutoIsolirJob,
   sendDueDateReminders,
 } from '../jobs/billing-engine';
-import { buildWhatsAppMessage, sendWhatsAppNotification } from '../integrations/whatsapp';
+import {
+  buildWhatsAppMessage,
+  formatRupiah,
+  queueWhatsAppNotification,
+  renderWhatsAppTemplate,
+  sendWhatsAppNotification,
+} from '../integrations/whatsapp';
 import { syncPackagePricesFromNames } from '../utils/package-price';
-import { assertCustomerAllowed, getUserCustomerScope } from '../lib/customer-scope';
+import {
+  assertCustomerAllowed,
+  assertCustomersAllowed,
+  getUserCustomerScope,
+} from '../lib/customer-scope';
+
+const MONTH_NAMES_ID = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
 
 const router = Router();
 
@@ -159,6 +184,96 @@ router.post('/sync-package-prices', requireRoles('OWNER', 'ADMIN'), async (req, 
     const updateUnpaidInvoices = req.body?.updateUnpaidInvoices !== false;
     const result = await syncPackagePricesFromNames({ updateUnpaidInvoices });
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+const sendWaBatchSchema = z.object({
+  invoiceIds: z.array(z.string().uuid()).min(1, 'Pilih minimal 1 pelanggan').max(500),
+  template: z.string().trim().min(10, 'Isi pesan minimal 10 karakter').max(2500),
+  type: z.enum(['REMINDER', 'OVERDUE', 'ISOLATED']).default('OVERDUE'),
+});
+
+router.post('/send-wa-batch', requireRoles('OWNER', 'ADMIN', 'CASHIER'), async (req, res, next) => {
+  try {
+    const body = sendWaBatchSchema.parse(req.body ?? {});
+    const uniqueIds = Array.from(new Set(body.invoiceIds));
+
+    const invoices = await prisma.invoice.findMany({
+      where: { id: { in: uniqueIds } },
+      include: {
+        customer: {
+          include: {
+            package: { select: { name: true, bandwidthLabel: true } },
+          },
+        },
+      },
+      orderBy: [{ dueDate: 'asc' }],
+    });
+
+    await assertCustomersAllowed(
+      req.user?.userId,
+      invoices.map((i) => i.customerId),
+    );
+
+    const now = new Date();
+    let queuedCount = 0;
+    let skippedNoWaCount = 0;
+    let skippedPaidCount = 0;
+
+    for (const inv of invoices) {
+      if (inv.status === 'PAID' || inv.status === 'VOID') {
+        skippedPaidCount += 1;
+        continue;
+      }
+
+      const remaining = Math.max(0, Number(inv.totalAmount) - Number(inv.paidAmount));
+      const daysLate = Math.max(0, Math.floor((now.getTime() - inv.dueDate.getTime()) / 86400000));
+      const periodLabel = `${MONTH_NAMES_ID[inv.periodMonth - 1] || inv.periodMonth} ${inv.periodYear}`;
+      const payUrl = `${env.WEB_URL}/pay/${inv.paymentToken}`;
+
+      const rendered = renderWhatsAppTemplate(body.template, {
+        nama: inv.customer.fullName,
+        pppoe: inv.customer.pppoeUsername,
+        paket: inv.customer.package.name,
+        periode: periodLabel,
+        no_invoice: inv.invoiceNo,
+        nominal: formatRupiah(remaining),
+        jatuh_tempo: formatIndonesianDate(inv.dueDate),
+        hari_telat: daysLate > 0 ? `${daysLate} hari` : '0 hari',
+        link_bayar: payUrl,
+        nama_isp: env.ISP_NAME,
+        telp_isp: env.ISP_PHONE,
+      });
+
+      const q = await queueWhatsAppNotification({
+        customerId: inv.customerId,
+        invoiceId: inv.id,
+        type: body.type,
+        phone: inv.customer.phoneWa,
+        message: rendered,
+      });
+
+      if (q.queued) {
+        queuedCount += 1;
+      } else {
+        skippedNoWaCount += 1;
+      }
+    }
+
+    const estimatedMinutes = Math.max(1, Math.ceil((queuedCount * 7.5) / 60));
+    res.json({
+      totalSelected: uniqueIds.length,
+      queuedCount,
+      skippedNoWaCount,
+      skippedPaidCount,
+      estimatedMinutes,
+      message:
+        queuedCount > 0
+          ? `${queuedCount} pesan penagihan WA masuk antrean kirim aman (jeda 5–10 detik/pesan, estimasi ~${estimatedMinutes} menit)${skippedNoWaCount > 0 ? `. ${skippedNoWaCount} dilewati karena nomor WA belum valid.` : '.'}`
+          : `Tidak ada pesan yang dikirim (${skippedNoWaCount} nomor WA belum diisi/placeholder, ${skippedPaidCount} sudah lunas).`,
+    });
   } catch (err) {
     next(err);
   }
