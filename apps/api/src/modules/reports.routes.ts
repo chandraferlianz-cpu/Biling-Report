@@ -1,12 +1,11 @@
 import { Router } from 'express';
 import ExcelJS from 'exceljs';
-import PDFDocument from 'pdfkit';
 import { prisma } from '../lib/prisma';
 import { env } from '../config/env';
 import { requireAuth } from '../lib/auth';
 import { createMikrotikAdapter } from '../integrations/mikrotik';
-import { formatRupiah } from '../integrations/whatsapp';
 import { getUserCustomerScope } from '../lib/customer-scope';
+import { renderOwnerRecapPdf, renderPerUserPdf } from '../utils/pdf-report-builder';
 
 const router = Router();
 router.use(requireAuth);
@@ -1219,7 +1218,7 @@ router.get('/export/excel', async (req, res, next) => {
   }
 });
 
-// 7. Export PDF — Per User (?userId= atau akun terbatas) & Rekap Lengkap Owner
+// 7. Export PDF Formal SOP Akuntansi — Per User (?userId= atau akun terbatas) & Rekap Lengkap Owner
 router.get('/export/pdf', async (req, res, next) => {
   try {
     const { start, end, month, year } = parseDateRange(req.query as Record<string, unknown>);
@@ -1230,6 +1229,11 @@ router.get('/export/pdf', async (req, res, next) => {
         : null;
 
     const targetUserId = !isAdminOrOwner ? req.user?.userId || null : requestedUserId;
+    const ispInfo = {
+      name: env.ISP_NAME,
+      phone: env.ISP_PHONE,
+      address: env.ISP_ADDRESS,
+    };
 
     if (targetUserId) {
       const detail = await buildCollectorDetailData({ targetUserId, start, end, month, year });
@@ -1239,68 +1243,39 @@ router.get('/export/pdf', async (req, res, next) => {
       }
 
       const userSlug = slugifyFilePart(detail.user.name);
-      const doc = new PDFDocument({ margin: 45, size: 'A4' });
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader(
         'Content-Disposition',
         `attachment; filename="laporan-user-${userSlug}-${year}-${String(month).padStart(2, '0')}.pdf"`,
       );
-      doc.pipe(res);
 
-      doc.fontSize(18).font('Helvetica-Bold').text(env.ISP_NAME);
-      doc.fontSize(10).font('Helvetica').fillColor('#475569').text(`${env.ISP_ADDRESS} | Telp: ${env.ISP_PHONE}`);
-      doc.moveDown(0.5);
-      doc
-        .fontSize(13)
-        .font('Helvetica-Bold')
-        .fillColor('#0f172a')
-        .text(`LAPORAN COLLECT PER USER: ${detail.user.name.toUpperCase()} — ${MONTH_SHORT[month - 1].toUpperCase()} ${year}`);
-      doc.moveDown(0.8);
+      const unpaidAssigned = detail.assignedClients
+        .filter((c) => c.invoiceStatus !== 'PAID' && c.invoiceStatus !== 'GRATIS' && c.remaining > 0)
+        .map((c) => ({
+          fullName: c.fullName,
+          pppoeUsername: c.pppoeUsername,
+          packageName: c.packageName,
+          invoiceStatus: c.invoiceStatus,
+          totalAmount: c.totalAmount,
+          remaining: c.remaining,
+        }));
 
-      doc.fontSize(11).font('Helvetica-Bold').text('1. Ringkasan Setoran & Collect User');
-      doc.moveDown(0.3);
-      doc.fontSize(10).font('Helvetica');
-      doc.text(`User / Kolektor              : ${detail.user.name} (${detail.user.role})`);
-      doc.text(`Klien Sudah Di-collect       : ${detail.summary.collectedClientCount} klien (${detail.summary.txCount} transaksi)`);
-      doc.text(`Total Setoran Tunai          : ${formatRupiah(detail.summary.cashTotal)}`);
-      doc.text(`Total Setoran Transfer       : ${formatRupiah(detail.summary.transferTotal)}`);
-      doc.text(`Total Setoran Masuk          : ${formatRupiah(detail.summary.grandTotal)}`);
-      if (detail.summary.assignedCustomerCount > 0) {
-        doc.text(
-          `Tanggung Jawab Klien Binaan  : ${detail.summary.assignedPaidCount} lunas / ${detail.summary.assignedCustomerCount} klien (Sisa: ${formatRupiah(detail.summary.assignedUnpaidTotal)})`,
-        );
-      }
-      doc.moveDown(0.9);
-
-      doc.fontSize(11).font('Helvetica-Bold').text(`2. Detail Nama Klien Sudah Di-collect (${detail.paymentsReceived.length})`);
-      doc.moveDown(0.35);
-      doc.fontSize(9).font('Helvetica');
-      if (detail.paymentsReceived.length === 0) {
-        doc.text('Belum ada pembayaran klien yang di-collect pada periode ini.');
-      } else {
-        detail.paymentsReceived.forEach((p, idx) => {
-          doc.text(
-            `${idx + 1}. [${new Date(p.paidAt).toISOString().slice(0, 10)}] ${p.customerName} (${p.pppoeUsername}) — ${p.packageName} [${p.method}] : ${formatRupiah(p.amount)}`,
-          );
-        });
-      }
-
-      const unpaidAssigned = detail.assignedClients.filter(
-        (c) => c.invoiceStatus !== 'PAID' && c.invoiceStatus !== 'GRATIS' && c.remaining > 0,
+      renderPerUserPdf(
+        {
+          isp: ispInfo,
+          month,
+          year,
+          user: {
+            name: detail.user.name,
+            email: detail.user.email,
+            role: detail.user.role,
+          },
+          summary: detail.summary,
+          paymentsReceived: detail.paymentsReceived,
+          unpaidAssigned,
+        },
+        res,
       );
-      if (unpaidAssigned.length > 0) {
-        doc.moveDown(0.9);
-        doc.fontSize(11).font('Helvetica-Bold').text(`3. Daftar Klien Binaan Belum Bayar (${unpaidAssigned.length})`);
-        doc.moveDown(0.35);
-        doc.fontSize(9).font('Helvetica');
-        unpaidAssigned.forEach((c, idx) => {
-          doc.text(
-            `${idx + 1}. ${c.fullName} (${c.pppoeUsername}) — ${c.packageName} [${c.invoiceStatus}] : Sisa ${formatRupiah(c.remaining)}`,
-          );
-        });
-      }
-
-      doc.end();
       return;
     }
 
@@ -1312,12 +1287,11 @@ router.get('/export/pdf', async (req, res, next) => {
           cashier: { select: { name: true } },
           invoice: { include: { customer: true } },
         },
-        orderBy: { paidAt: 'desc' },
-        take: 60,
+        orderBy: { paidAt: 'asc' },
       }),
       prisma.expense.findMany({
         where: { expenseDate: { gte: start, lte: end } },
-        orderBy: { expenseDate: 'desc' },
+        orderBy: { expenseDate: 'asc' },
       }),
       prisma.invoice.findMany({
         where: { status: { in: ['UNPAID', 'PARTIAL', 'OVERDUE'] } },
@@ -1333,80 +1307,48 @@ router.get('/export/pdf', async (req, res, next) => {
       }),
     ]);
 
-    const totalRev = recon.ownerSummary.totalRevenueAll;
-    const totalExp = expenses.reduce((s, e) => s + Number(e.amount), 0);
-    const totalArr = arrears.reduce((s, i) => s + Math.max(0, Number(i.totalAmount) - Number(i.paidAmount)), 0);
+    const totalExpense = expenses.reduce((s, e) => s + Number(e.amount), 0);
+    const totalArrears = arrears.reduce((s, i) => s + Math.max(0, Number(i.totalAmount) - Number(i.paidAmount)), 0);
+    const expenseByCategory: Record<string, number> = {};
+    for (const e of expenses) {
+      expenseByCategory[e.category] = (expenseByCategory[e.category] ?? 0) + Number(e.amount);
+    }
 
-    const doc = new PDFDocument({ margin: 45, size: 'A4' });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="laporan-rekap-semua-${year}-${String(month).padStart(2, '0')}.pdf"`,
     );
-    doc.pipe(res);
 
-    doc.fontSize(18).font('Helvetica-Bold').text(env.ISP_NAME);
-    doc.fontSize(10).font('Helvetica').fillColor('#475569').text(`${env.ISP_ADDRESS} | Telp: ${env.ISP_PHONE}`);
-    doc.moveDown(0.5);
-    doc.fontSize(13).font('Helvetica-Bold').fillColor('#0f172a').text(`REKAP LAPORAN KEUANGAN & PER USER — ${MONTH_SHORT[month - 1].toUpperCase()} ${year}`);
-    doc.moveDown(0.9);
-
-    // 1. Ringkasan Keuangan Semua Pendapatan
-    doc.fontSize(11).font('Helvetica-Bold').text('1. Ringkasan Semua Pendapatan (Owner)');
-    doc.moveDown(0.3);
-    doc.fontSize(10).font('Helvetica');
-    doc.text(`Total Klien Sudah Di-collect : ${recon.ownerSummary.totalCollectedClients} klien (${recon.ownerSummary.totalTransactions} transaksi)`);
-    doc.text(`Total Pendapatan Masuk       : ${formatRupiah(totalRev)} (Tunai ${formatRupiah(recon.ownerSummary.totalCash)} | TF ${formatRupiah(recon.ownerSummary.totalTransfer)} | Online ${formatRupiah(recon.ownerSummary.totalOnlineGateway)})`);
-    doc.text(`Total Pengeluaran            : ${formatRupiah(totalExp)}`);
-    doc.text(`Laba Bersih (Net Profit)     : ${formatRupiah(totalRev - totalExp)}`);
-    doc.text(`Total Tunggakan Aktif        : ${formatRupiah(totalArr)} (${arrears.length} invoice)`);
-    doc.moveDown(0.9);
-
-    // 2. Rekap per User / Kolektor
-    doc.fontSize(11).font('Helvetica-Bold').text('2. Rekap Pendapatan & Collect per User');
-    doc.moveDown(0.35);
-    doc.fontSize(9).font('Helvetica');
-    if (recon.cashiers.length === 0) {
-      doc.text('Belum ada data setoran user pada periode ini.');
-    } else {
-      recon.cashiers.forEach((c, idx) => {
-        doc.text(
-          `${idx + 1}. ${c.cashierName} (${c.role}) — ${c.collectedClientCount} klien di-collect (${c.txCount} tx) | Tunai: ${formatRupiah(c.cashTotal)} | TF: ${formatRupiah(c.transferTotal)} | Total: ${formatRupiah(c.grandTotal)}`,
-        );
-      });
-    }
-    doc.moveDown(0.9);
-
-    // 3. Rincian Pembayaran Masuk
-    doc.fontSize(11).font('Helvetica-Bold').text('3. Rincian Pembayaran Masuk');
-    doc.moveDown(0.35);
-    doc.fontSize(9).font('Helvetica');
-    if (payments.length === 0) {
-      doc.text('Belum ada transaksi pembayaran pada periode ini.');
-    } else {
-      payments.forEach((p, idx) => {
-        const actor = p.cashier?.name || p.gatewayName || 'Online';
-        doc.text(
-          `${idx + 1}. [${p.paidAt.toISOString().slice(0, 10)}] ${p.invoice.customer.fullName} — ${p.invoice.invoiceNo} (${p.method} • ${actor}) : ${formatRupiah(Number(p.amount))}`,
-        );
-      });
-    }
-
-    doc.moveDown(0.9);
-    doc.fontSize(11).font('Helvetica-Bold').text('4. Rincian Pengeluaran Operasional');
-    doc.moveDown(0.35);
-    doc.fontSize(9).font('Helvetica');
-    if (expenses.length === 0) {
-      doc.text('Tidak ada catatan pengeluaran pada periode ini.');
-    } else {
-      expenses.forEach((e, idx) => {
-        doc.text(
-          `${idx + 1}. [${e.expenseDate.toISOString().slice(0, 10)}] (${e.category}) ${e.description} : ${formatRupiah(Number(e.amount))}`,
-        );
-      });
-    }
-
-    doc.end();
+    renderOwnerRecapPdf(
+      {
+        isp: ispInfo,
+        month,
+        year,
+        ownerSummary: recon.ownerSummary,
+        totalExpense,
+        totalArrears,
+        arrearsInvoiceCount: arrears.length,
+        expenseByCategory,
+        cashiers: recon.cashiers,
+        payments: payments.map((p) => ({
+          paidAt: p.paidAt,
+          invoiceNo: p.invoice.invoiceNo,
+          customerName: p.invoice.customer.fullName,
+          pppoeUsername: p.invoice.customer.pppoeUsername,
+          method: p.method,
+          actorName: p.cashier?.name || p.gatewayName || 'Online',
+          amount: Number(p.amount),
+        })),
+        expenses: expenses.map((e) => ({
+          expenseDate: e.expenseDate,
+          category: e.category,
+          description: e.description,
+          amount: Number(e.amount),
+        })),
+      },
+      res,
+    );
   } catch (err) {
     next(err);
   }
