@@ -41,6 +41,7 @@ interface InvoiceCandidate {
 interface IspSettings {
   ispName: string;
   ispPhone: string;
+  paymentTransferInfo?: string;
   webUrl?: string;
 }
 
@@ -52,74 +53,60 @@ const DEFAULT_TEMPLATES: Record<
     label: 'Telat Bayar (SOP Resmi)',
     badge: 'Paling Sopan & Formal',
     desc: 'Untuk pelanggan yang sudah melewati tanggal jatuh tempo (tgl 20).',
-    body: `*PEMBERITAHUAN TAGIHAN TERLAMBAT*
-*{nama_isp}*
+    body: `PEMBERITAHUAN TAGIHAN TERLAMBAT
+{nama_isp}
 
-Yth. Bapak/Ibu *{nama}*,
-Semoga Bapak/Ibu beserta keluarga senantiasa dalam keadaan sehat dan lancar segala aktivitasnya.
+Yth. Bapak/Ibu {nama},
+Dengan hormat, kami informasikan bahwa tagihan layanan internet periode {periode} telah melewati tanggal jatuh tempo ({hari_telat}):
+* No. Invoice: {no_invoice}
+* Total Tagihan: {nominal}
+* Jatuh Tempo: {jatuh_tempo}
+* Pembayaran Transfer
+{rekening_transfer}
 
-Dengan penuh hormat kami informasikan bahwa tagihan layanan internet Bapak/Ibu telah melewati tanggal jatuh tempo:
-• ID / PPPoE : {pppoe}
-• Paket : {paket}
-• Periode : {periode}
-• No. Invoice : {no_invoice}
-• Total Tagihan : *{nominal}*
-• Jatuh Tempo : {jatuh_tempo} (terlambat {hari_telat})
 
-Mohon kesediaan Bapak/Ibu untuk segera menyelesaikan pembayaran melalui petugas lapangan resmi kami, transfer bank, atau link berikut agar layanan internet tetap berjalan lancar tanpa isolir otomatis:
-{link_bayar}
-
-Apabila Bapak/Ibu sudah melakukan pembayaran, mohon berkenan mengabaikan pesan ini atau mengirimkan bukti transfer kepada kami.
-
-Terima kasih atas kepercayaan dan kerja sama Bapak/Ibu.
-Hormat kami,
-*Bagian Administrasi & Billing {nama_isp}*
+Mohon kesediaan Bapak/Ibu untuk segera menyelesaikan pembayaran agar layanan internet tetap aktif lancar tanpa isolir otomatis. Abaikan pesan ini apabila sudah membayar.
+Terima kasih atas kepercayaan Bapak/Ibu menggunakan layanan kami.
 CS / Info: {telp_isp}`,
   },
   REMINDER: {
-    label: 'Pengingat Halus (H-3)',
-    badge: 'Ramah & Preventif',
-    desc: 'Pengingat sopan sebelum jatuh tempo tanggal 20.',
-    body: `*PENGINGAT TAGIHAN INTERNET*
-*{nama_isp}*
+    label: 'Tagihan Bulanan / Pengingat',
+    badge: 'Format Standar Invoice',
+    desc: 'Format resmi saat tagihan terbit atau pengingat sebelum jatuh tempo.',
+    body: `TAGIHAN INTERNET BULANAN
+{nama_isp}
 
-Yth. Bapak/Ibu *{nama}*,
-Terima kasih telah setia menggunakan layanan internet *{nama_isp}*.
+Yth. Bapak/Ibu {nama},
+Dengan hormat, kami informasikan bahwa tagihan layanan internet periode {periode} telah terbit:
+* No. Invoice: {no_invoice}
+* Total Tagihan: {nominal}
+* Jatuh Tempo: {jatuh_tempo}
+* Pembayaran Transfer
+{rekening_transfer}
 
-Sebagai pengingat yang sopan, tagihan layanan internet Bapak/Ibu untuk periode *{periode}* akan segera jatuh tempo:
-• ID / PPPoE : {pppoe}
-• Paket : {paket}
-• No. Invoice : {no_invoice}
-• Total Tagihan : *{nominal}*
-• Jatuh Tempo : *{jatuh_tempo}*
 
-Pembayaran dapat dilakukan melalui kolektor resmi, transfer bank, atau link pembayaran berikut:
-{link_bayar}
-
-Mohon abaikan pesan ini apabila pembayaran telah diselesaikan. Terima kasih atas perhatian Bapak/Ibu.
-*CS {nama_isp}* ({telp_isp})`,
+Terima kasih atas kepercayaan Bapak/Ibu menggunakan layanan kami.
+CS / Info: {telp_isp}`,
   },
   ISOLATED: {
     label: 'Info Isolir Santun',
     badge: 'SOP Layanan Terisolir',
     desc: 'Pemberitahuan sopan saat koneksi pelanggan sedang terisolir otomatis.',
-    body: `*PEMBERITAHUAN ISOLIR SEMENTARA*
-*{nama_isp}*
+    body: `PEMBERITAHUAN ISOLIR SEMENTARA
+{nama_isp}
 
-Yth. Bapak/Ibu *{nama}*,
-Dengan penuh hormat kami informasikan bahwa layanan internet Bapak/Ibu saat ini sedang *terisolir sementara secara otomatis* oleh sistem karena tagihan berikut belum terselesaikan:
-• ID / PPPoE : {pppoe}
-• Paket : {paket}
-• Periode : {periode}
-• No. Invoice : {no_invoice}
-• Total Tagihan : *{nominal}*
-• Jatuh Tempo : {jatuh_tempo}
+Yth. Bapak/Ibu {nama},
+Dengan hormat, kami informasikan bahwa layanan internet Bapak/Ibu saat ini sedang terisolir sementara secara otomatis karena tagihan periode {periode} belum terselesaikan:
+* No. Invoice: {no_invoice}
+* Total Tagihan: {nominal}
+* Jatuh Tempo: {jatuh_tempo}
+* Pembayaran Transfer
+{rekening_transfer}
 
-Layanan internet Bapak/Ibu akan *otomatis aktif kembali dalam hitungan detik* segera setelah pembayaran diterima dan terverifikasi:
-{link_bayar}
 
-Apabila terdapat kendala atau sudah melakukan pembayaran, silakan balas pesan ini atau hubungi CS kami di {telp_isp}. Terima kasih atas pengertian Bapak/Ibu.
-*Tim Billing {nama_isp}*`,
+Layanan internet akan otomatis aktif kembali segera setelah pembayaran diterima dan terverifikasi.
+Terima kasih atas pengertian Bapak/Ibu.
+CS / Info: {telp_isp}`,
   },
 };
 
@@ -132,10 +119,10 @@ const TEMPLATE_VARIABLES = [
   { tag: '{nominal}', hint: 'Nominal' },
   { tag: '{jatuh_tempo}', hint: 'Jatuh Tempo' },
   { tag: '{hari_telat}', hint: 'Hari Telat' },
-  { tag: '{link_bayar}', hint: 'Link Bayar' },
+  { tag: '{rekening_transfer}', hint: 'Rekening Transfer' },
 ];
 
-const STORAGE_KEY = 'biling_wa_sop_templates_v1';
+const STORAGE_KEY = 'biling_wa_sop_templates_v2';
 
 function isValidWa(phone: string | null | undefined): boolean {
   const digits = (phone || '').replace(/\D/g, '');
@@ -157,6 +144,16 @@ function getDaysLate(dueDateStr: string): number {
   return Math.max(0, Math.floor((now.getTime() - due.getTime()) / 86400000));
 }
 
+function formatTransferPreview(raw?: string): string {
+  const lines = (raw || '')
+    .replace(/\\n/g, '\n')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return '\t(Atur rekening di menu Pengaturan → Profil ISP)';
+  return lines.map((l) => `\t${l}`).join('\n');
+}
+
 function renderPreviewText(
   template: string,
   inv: InvoiceCandidate | null,
@@ -173,7 +170,7 @@ function renderPreviewText(
 
   return template
     .replace(/\{nama\}/gi, inv?.customer.fullName || 'Bapak/Ibu Contoh Pelanggan')
-    .replace(/\{pppoe\}/gi, inv?.customer.pppoeUsername || 'pule-cakdi')
+    .replace(/\{pppoe\}/gi, inv?.customer.pppoeUsername || 'contoh-pppoe')
     .replace(/\{paket\}/gi, inv?.customer.package.name || '150K')
     .replace(/\{periode\}/gi, periodLabel)
     .replace(/\{no_invoice\}/gi, inv?.invoiceNo || 'INV-202701-0001-123')
@@ -181,8 +178,9 @@ function renderPreviewText(
     .replace(/\{jatuh_tempo\}/gi, dueLabel)
     .replace(/\{hari_telat\}/gi, `${daysLate} hari`)
     .replace(/\{link_bayar\}/gi, payUrl)
+    .replace(/\{rekening_transfer\}/gi, formatTransferPreview(isp.paymentTransferInfo))
     .replace(/\{nama_isp\}/gi, isp.ispName || 'PT. Digital Media Telematika')
-    .replace(/\{telp_isp\}/gi, isp.ispPhone || '0812-2713-554');
+    .replace(/\{telp_isp\}/gi, isp.ispPhone || '-');
 }
 
 interface WaBillingTemplateModalProps {
@@ -206,7 +204,8 @@ export function WaBillingTemplateModal({
   const [invoices, setInvoices] = useState<InvoiceCandidate[]>([]);
   const [isp, setIsp] = useState<IspSettings>({
     ispName: 'PT. Digital Media Telematika',
-    ispPhone: '0812-2713-554',
+    ispPhone: '',
+    paymentTransferInfo: '',
     webUrl: 'https://biling.glinknetwork.my.id',
   });
 
@@ -261,6 +260,7 @@ export function WaBillingTemplateModal({
           setIsp({
             ispName: settings.ispName || 'PT. Digital Media Telematika',
             ispPhone: settings.ispPhone || '-',
+            paymentTransferInfo: settings.paymentTransferInfo || '',
             webUrl: settings.webUrl || 'https://biling.glinknetwork.my.id',
           });
         }

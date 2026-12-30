@@ -62,6 +62,7 @@ interface IspSettings {
   ispName: string;
   ispPhone: string;
   ispAddress: string;
+  paymentTransferInfo?: string;
   webUrl?: string;
   paymentGatewayProvider: string;
   whatsappProvider: string;
@@ -175,6 +176,7 @@ export default function SettingsPage() {
     ispName: '',
     ispPhone: '',
     ispAddress: '',
+    paymentTransferInfo: '',
   });
 
   useEffect(() => {
@@ -209,6 +211,7 @@ export default function SettingsPage() {
         ispName: data.ispName || '',
         ispPhone: data.ispPhone || '',
         ispAddress: data.ispAddress || '',
+        paymentTransferInfo: data.paymentTransferInfo || '',
       });
     } catch (err) {
       setBanner({
@@ -1114,6 +1117,20 @@ export default function SettingsPage() {
                       onChange={(e) => setIspForm({ ...ispForm, ispAddress: e.target.value })}
                       placeholder="Alamat lengkap kantor / NOC"
                     />
+                  </div>
+                  <div className="field">
+                    <label>Rekening Pembayaran Transfer (tampil di pesan WhatsApp Tagihan)</label>
+                    <textarea
+                      className="textarea mono"
+                      rows={3}
+                      disabled={!canManageUsers}
+                      value={ispForm.paymentTransferInfo}
+                      onChange={(e) => setIspForm({ ...ispForm, paymentTransferInfo: e.target.value })}
+                      placeholder={'BRI: 1234567890 a.n. Nama Pemilik\nDANA: 0812xxxxxxx'}
+                    />
+                    <span className="field-hint">
+                      Tulis 1 rekening per baris. Otomatis dicantumkan di bawah &ldquo;* Pembayaran Transfer&rdquo; saat kirim WA tagihan.
+                    </span>
                   </div>
                   {canManageUsers && (
                     <div style={{ display: 'flex', justifyContent: 'flex-end' }}>

@@ -18,6 +18,7 @@ const envSchema = z.object({
   ISP_NAME: z.string().default('Nusantara Fiber Net'),
   ISP_PHONE: z.string().default('0812-3456-7890'),
   ISP_ADDRESS: z.string().default('Jl. Merdeka Raya No. 88, Bandung'),
+  PAYMENT_TRANSFER_INFO: z.string().default(''),
   PAYMENT_GATEWAY_PROVIDER: z
     .enum(['simulator', 'tripay', 'midtrans', 'xendit'])
     .default('simulator'),

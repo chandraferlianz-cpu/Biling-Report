@@ -13,6 +13,7 @@ const updateSettingsSchema = z.object({
   ispName: z.string().trim().min(2, 'Nama ISP minimal 2 karakter').max(120),
   ispPhone: z.string().trim().min(4, 'No. telepon/WA minimal 4 karakter').max(50),
   ispAddress: z.string().trim().min(4, 'Alamat ISP minimal 4 karakter').max(250),
+  paymentTransferInfo: z.string().max(500).optional(),
 });
 
 const updateWhatsappSchema = z.object({
@@ -114,12 +115,14 @@ function upsertEnvFile(updates: Record<string, string>) {
   const lines = raw.split(/\r?\n/);
   const seen = new Set<string>();
 
+  const encodeVal = (val: string) =>
+    val.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, '\\n');
+
   const nextLines = lines.map((line) => {
     for (const [key, val] of Object.entries(updates)) {
       if (line.startsWith(`${key}=`)) {
         seen.add(key);
-        const safeVal = val.replace(/"/g, '\\"').replace(/\r|\n/g, ' ');
-        return `${key}="${safeVal}"`;
+        return `${key}="${encodeVal(val)}"`;
       }
     }
     return line;
@@ -127,8 +130,7 @@ function upsertEnvFile(updates: Record<string, string>) {
 
   for (const [key, val] of Object.entries(updates)) {
     if (!seen.has(key)) {
-      const safeVal = val.replace(/"/g, '\\"').replace(/\r|\n/g, ' ');
-      nextLines.push(`${key}="${safeVal}"`);
+      nextLines.push(`${key}="${encodeVal(val)}"`);
     }
   }
 
@@ -140,6 +142,7 @@ router.get('/', (_req, res) => {
     ispName: env.ISP_NAME,
     ispPhone: env.ISP_PHONE,
     ispAddress: env.ISP_ADDRESS,
+    paymentTransferInfo: (env.PAYMENT_TRANSFER_INFO || '').replace(/\\n/g, '\n'),
     webUrl: env.WEB_URL,
     paymentGatewayProvider: env.PAYMENT_GATEWAY_PROVIDER,
     whatsappProvider: env.WHATSAPP_PROVIDER,
@@ -155,11 +158,17 @@ router.patch('/', requireRoles('OWNER', 'ADMIN'), (req, res, next) => {
     env.ISP_NAME = body.ispName.trim();
     env.ISP_PHONE = body.ispPhone.trim();
     env.ISP_ADDRESS = body.ispAddress.trim();
+    const transferClean =
+      body.paymentTransferInfo !== undefined
+        ? body.paymentTransferInfo.replace(/\r\n/g, '\n').trim()
+        : (env.PAYMENT_TRANSFER_INFO || '').replace(/\\n/g, '\n');
+    env.PAYMENT_TRANSFER_INFO = transferClean;
 
     upsertEnvFile({
       ISP_NAME: env.ISP_NAME,
       ISP_PHONE: env.ISP_PHONE,
       ISP_ADDRESS: env.ISP_ADDRESS,
+      PAYMENT_TRANSFER_INFO: transferClean,
     });
 
     res.json({
@@ -167,6 +176,7 @@ router.patch('/', requireRoles('OWNER', 'ADMIN'), (req, res, next) => {
       ispName: env.ISP_NAME,
       ispPhone: env.ISP_PHONE,
       ispAddress: env.ISP_ADDRESS,
+      paymentTransferInfo: transferClean,
     });
   } catch (err) {
     next(err);

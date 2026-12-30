@@ -61,6 +61,20 @@ export function formatRupiah(amount: number): string {
   }).format(amount);
 }
 
+export function getPaymentTransferLines(): string[] {
+  const raw = (env.PAYMENT_TRANSFER_INFO || '').replace(/\\n/g, '\n');
+  return raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+export function formatPaymentTransferText(): string {
+  const lines = getPaymentTransferLines();
+  if (lines.length === 0) return '';
+  return lines.map((l) => `\t${l}`).join('\n');
+}
+
 export interface WhatsAppTemplateVars {
   nama: string;
   pppoe: string;
@@ -71,11 +85,13 @@ export interface WhatsAppTemplateVars {
   jatuh_tempo: string;
   hari_telat: string;
   link_bayar: string;
+  rekening_transfer?: string;
   nama_isp: string;
   telp_isp: string;
 }
 
 export function renderWhatsAppTemplate(template: string, vars: WhatsAppTemplateVars): string {
+  const transferText = vars.rekening_transfer ?? formatPaymentTransferText();
   return template
     .replace(/\{nama\}/gi, vars.nama)
     .replace(/\{pppoe\}/gi, vars.pppoe)
@@ -86,6 +102,7 @@ export function renderWhatsAppTemplate(template: string, vars: WhatsAppTemplateV
     .replace(/\{jatuh_tempo\}/gi, vars.jatuh_tempo)
     .replace(/\{hari_telat\}/gi, vars.hari_telat)
     .replace(/\{link_bayar\}/gi, vars.link_bayar)
+    .replace(/\{rekening_transfer\}/gi, transferText)
     .replace(/\{nama_isp\}/gi, vars.nama_isp)
     .replace(/\{telp_isp\}/gi, vars.telp_isp);
 }
@@ -100,77 +117,90 @@ export function buildWhatsAppMessage(params: {
   payUrl?: string;
   paymentMethodLabel?: string;
 }): string {
-  const header = `*${env.ISP_NAME}*`;
+  const transferLines = getPaymentTransferLines();
+  const transferBlock =
+    transferLines.length > 0
+      ? ['* Pembayaran Transfer', ...transferLines.map((l) => `\t${l}`)]
+      : [];
+
   switch (params.type) {
     case 'INVOICE_NEW':
       return [
-        `*TAGIHAN INTERNET BULANAN*`,
-        header,
+        `TAGIHAN INTERNET BULANAN`,
+        env.ISP_NAME,
         '',
-        `Yth. Bapak/Ibu *${params.customerName}*,`,
-        `Dengan hormat, kami informasikan bahwa tagihan layanan internet periode *${params.periodLabel}* telah terbit:`,
-        `• No. Invoice: ${params.invoiceNo}`,
-        `• Total Tagihan: *${formatRupiah(params.amount ?? 0)}*`,
-        `• Jatuh Tempo: *${params.dueDateLabel}*`,
+        `Yth. Bapak/Ibu ${params.customerName},`,
+        `Dengan hormat, kami informasikan bahwa tagihan layanan internet periode ${params.periodLabel || '-'} telah terbit:`,
+        `* No. Invoice: ${params.invoiceNo}`,
+        `* Total Tagihan: ${formatRupiah(params.amount ?? 0)}`,
+        `* Jatuh Tempo: ${params.dueDateLabel}`,
+        ...transferBlock,
         '',
-        `Pembayaran dapat dilakukan melalui petugas lapangan, transfer bank, atau link berikut:`,
-        params.payUrl || env.WEB_URL,
         '',
         `Terima kasih atas kepercayaan Bapak/Ibu menggunakan layanan kami.`,
         `CS / Info: ${env.ISP_PHONE}`,
       ].join('\n');
     case 'REMINDER':
       return [
-        `*PENGINGAT TAGIHAN INTERNET*`,
-        header,
+        `PENGINGAT TAGIHAN INTERNET`,
+        env.ISP_NAME,
         '',
-        `Yth. Bapak/Ibu *${params.customerName}*,`,
-        `Sebagai pengingat dengan penuh hormat, tagihan internet *${params.invoiceNo}* sebesar *${formatRupiah(params.amount ?? 0)}* akan jatuh tempo pada *${params.dueDateLabel}*.`,
-        `Mohon kesediaan Bapak/Ibu melakukan pembayaran sebelum tanggal jatuh tempo agar layanan tetap aktif lancar tanpa isolir otomatis.`,
+        `Yth. Bapak/Ibu ${params.customerName},`,
+        `Dengan hormat, kami mengingatkan bahwa tagihan layanan internet${params.periodLabel ? ` periode ${params.periodLabel}` : ''} akan segera jatuh tempo:`,
+        `* No. Invoice: ${params.invoiceNo}`,
+        `* Total Tagihan: ${formatRupiah(params.amount ?? 0)}`,
+        `* Jatuh Tempo: ${params.dueDateLabel}`,
+        ...transferBlock,
         '',
-        `Link pembayaran: ${params.payUrl || env.WEB_URL}`,
-        `Mohon abaikan pesan ini apabila pembayaran telah dilakukan. Terima kasih.`,
+        `Mohon abaikan pesan ini apabila pembayaran telah dilakukan.`,
+        `Terima kasih atas kepercayaan Bapak/Ibu menggunakan layanan kami.`,
         `CS / Info: ${env.ISP_PHONE}`,
       ].join('\n');
     case 'OVERDUE':
       return [
-        `*PEMBERITAHUAN TAGIHAN TERLAMBAT*`,
-        header,
+        `PEMBERITAHUAN TAGIHAN TERLAMBAT`,
+        env.ISP_NAME,
         '',
-        `Yth. Bapak/Ibu *${params.customerName}*,`,
-        `Dengan hormat kami informasikan bahwa tagihan layanan internet *${params.invoiceNo}* sebesar *${formatRupiah(params.amount ?? 0)}* telah melewati tanggal jatuh tempo (*${params.dueDateLabel}*).`,
-        `Mohon kesediaan Bapak/Ibu untuk segera menyelesaikan pembayaran agar layanan internet tetap berjalan lancar tanpa isolir otomatis:`,
-        params.payUrl || env.WEB_URL,
+        `Yth. Bapak/Ibu ${params.customerName},`,
+        `Dengan hormat, kami informasikan bahwa tagihan layanan internet${params.periodLabel ? ` periode ${params.periodLabel}` : ''} telah melewati tanggal jatuh tempo:`,
+        `* No. Invoice: ${params.invoiceNo}`,
+        `* Total Tagihan: ${formatRupiah(params.amount ?? 0)}`,
+        `* Jatuh Tempo: ${params.dueDateLabel}`,
+        ...transferBlock,
         '',
-        `Apabila Bapak/Ibu sudah melakukan pembayaran, mohon abaikan pesan ini atau kirimkan bukti transfer kepada kami.`,
-        `Terima kasih atas kerja sama Bapak/Ibu.`,
-        `*Bagian Billing ${env.ISP_NAME}* (${env.ISP_PHONE})`,
+        `Mohon kesediaan Bapak/Ibu untuk segera menyelesaikan pembayaran agar layanan tetap aktif lancar tanpa isolir otomatis. Abaikan pesan ini apabila sudah membayar.`,
+        `Terima kasih atas kepercayaan Bapak/Ibu menggunakan layanan kami.`,
+        `CS / Info: ${env.ISP_PHONE}`,
       ].join('\n');
     case 'ISOLATED':
       return [
-        `*PEMBERITAHUAN ISOLIR SEMENTARA*`,
-        header,
+        `PEMBERITAHUAN ISOLIR SEMENTARA`,
+        env.ISP_NAME,
         '',
-        `Yth. Bapak/Ibu *${params.customerName}*,`,
-        `Dengan hormat kami informasikan bahwa layanan internet Bapak/Ibu saat ini sedang *terisolir sementara secara otomatis* karena tagihan *${params.invoiceNo}* sebesar *${formatRupiah(params.amount ?? 0)}* telah melewati jatuh tempo.`,
-        `Layanan internet akan *otomatis aktif kembali dalam hitungan detik* segera setelah pembayaran diterima:`,
-        params.payUrl || env.WEB_URL,
+        `Yth. Bapak/Ibu ${params.customerName},`,
+        `Dengan hormat, kami informasikan bahwa layanan internet Bapak/Ibu saat ini sedang terisolir sementara secara otomatis karena tagihan belum terselesaikan:`,
+        `* No. Invoice: ${params.invoiceNo}`,
+        `* Total Tagihan: ${formatRupiah(params.amount ?? 0)}`,
+        ...transferBlock,
         '',
-        `Apabila terdapat kendala atau sudah melakukan pembayaran, silakan hubungi CS kami di ${env.ISP_PHONE}. Terima kasih atas pengertian Bapak/Ibu.`,
+        `Layanan akan otomatis aktif kembali segera setelah pembayaran diterima dan terverifikasi.`,
+        `Terima kasih atas pengertian Bapak/Ibu.`,
+        `CS / Info: ${env.ISP_PHONE}`,
       ].join('\n');
     case 'RECEIPT':
       return [
-        `*BUKTI PEMBAYARAN LUNAS*`,
-        header,
+        `BUKTI PEMBAYARAN LUNAS`,
+        env.ISP_NAME,
         '',
-        `Yth. Bapak/Ibu *${params.customerName}*,`,
+        `Yth. Bapak/Ibu ${params.customerName},`,
         `Terima kasih, pembayaran layanan internet Bapak/Ibu telah kami terima dengan baik:`,
-        `• No. Invoice: ${params.invoiceNo}`,
-        `• Nominal: *${formatRupiah(params.amount ?? 0)}*`,
-        `• Metode: ${params.paymentMethodLabel || 'Tunai / Online'}`,
-        `• Status Layanan: *AKTIF*`,
+        `* No. Invoice: ${params.invoiceNo}`,
+        `* Nominal: ${formatRupiah(params.amount ?? 0)}`,
+        `* Metode: ${params.paymentMethodLabel || 'Tunai / Transfer'}`,
+        `* Status Layanan: AKTIF`,
         '',
-        `Hubungi kami di ${env.ISP_PHONE} jika membutuhkan bantuan. Terima kasih.`,
+        `Terima kasih atas kepercayaan Bapak/Ibu menggunakan layanan kami.`,
+        `CS / Info: ${env.ISP_PHONE}`,
       ].join('\n');
   }
 }

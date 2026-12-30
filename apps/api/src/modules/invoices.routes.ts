@@ -287,11 +287,13 @@ router.post('/:id/send-wa', requireRoles('OWNER', 'ADMIN', 'CASHIER'), async (re
     });
     await assertCustomerAllowed(req.user?.userId, invoice.customerId);
     const remaining = Math.max(0, Number(invoice.totalAmount) - Number(invoice.paidAmount));
-    const type = invoice.status === 'OVERDUE' ? 'OVERDUE' : 'REMINDER';
+    const type = invoice.status === 'OVERDUE' ? 'OVERDUE' : 'INVOICE_NEW';
+    const periodLabel = `${MONTH_NAMES_ID[invoice.periodMonth - 1] || invoice.periodMonth} ${invoice.periodYear}`;
     const message = buildWhatsAppMessage({
       type,
       customerName: invoice.customer.fullName,
       invoiceNo: invoice.invoiceNo,
+      periodLabel,
       amount: remaining,
       dueDateLabel: formatIndonesianDate(invoice.dueDate),
       payUrl: `${env.WEB_URL}/pay/${invoice.paymentToken}`,
