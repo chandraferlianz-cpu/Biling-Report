@@ -1,14 +1,19 @@
 services:
   waha:
-    image: devlikeapro/waha:noweb-arm
+    image: devlikeapro/waha:gows-arm
     container_name: biling-report-waha
     restart: unless-stopped
     ports:
       - "127.0.0.1:3005:3000"
     environment:
-      - WHATSAPP_DEFAULT_ENGINE=NOWEB
+      - WHATSAPP_DEFAULT_ENGINE=GOWS
       - WHATSAPP_START_SESSION=${WAHA_SESSION:-default}
-      - WAHA_NOWEB_WA_VERSION=auto-web
+      - WAHA_CLIENT_DEVICE_NAME=GLINK-Billing
+      - WAHA_CLIENT_BROWSER_NAME=Chrome
+      - WAHA_GOWS_DEVICE_REQUIRE_FULL_SYNC=false
+      - WAHA_GOWS_DEVICE_HISTORY_SYNC_RECENT_SYNC_DAYS_LIMIT=30
+      - WAHA_GOWS_KEEPALIVE_INTERVAL_MIN=10s
+      - WAHA_GOWS_KEEPALIVE_INTERVAL_MAX=15s
       - WAHA_API_KEY=${WAHA_API_KEY:-biling_waha_secret_2027}
       - WAHA_DASHBOARD_ENABLED=true
       - WAHA_DASHBOARD_USERNAME=admin
