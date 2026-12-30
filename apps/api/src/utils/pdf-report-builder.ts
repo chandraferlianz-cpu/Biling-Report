@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import PDFDocument from 'pdfkit';
 import { Writable } from 'stream';
 
@@ -10,8 +12,9 @@ const BOTTOM_LIMIT = 776;
 const COLORS = {
   navy: '#0f2942',
   navyMid: '#1e3a5f',
-  teal: '#0d9488',
-  tealSoft: '#f0fdfa',
+  teal: '#0088cc',
+  tealSoft: '#f0f9ff',
+  brandOrange: '#f04e23',
   slateDark: '#0f172a',
   slateText: '#334155',
   slateMuted: '#64748b',
@@ -27,6 +30,30 @@ const COLORS = {
   amberSoft: '#fffbeb',
   white: '#ffffff',
 };
+
+let cachedLogoBuffer: Buffer | null | undefined;
+
+function getOfficialLogoBuffer(): Buffer | null {
+  if (cachedLogoBuffer !== undefined) return cachedLogoBuffer;
+  const candidates = [
+    path.resolve(__dirname, '../../assets/logo.png'),
+    path.resolve(__dirname, '../../../assets/logo.png'),
+    path.resolve(process.cwd(), 'assets/logo.png'),
+    path.resolve(process.cwd(), 'apps/api/assets/logo.png'),
+  ];
+  for (const p of candidates) {
+    try {
+      if (fs.existsSync(p)) {
+        cachedLogoBuffer = fs.readFileSync(p);
+        return cachedLogoBuffer;
+      }
+    } catch {
+      // try next path
+    }
+  }
+  cachedLogoBuffer = null;
+  return null;
+}
 
 const METHOD_SHORT: Record<string, string> = {
   CASH: 'Tunai',
@@ -248,45 +275,69 @@ function drawLetterhead(
   },
 ): number {
   const { isp, docNumber, periodLabel, reportTitle, reportSubtitle, printedAt } = params;
+  const logoBuf = getOfficialLogoBuffer();
 
-  // Top decorative dual bar across full page width
-  doc.rect(0, 0, PAGE_WIDTH, 7).fill(COLORS.navy);
-  doc.rect(0, 7, PAGE_WIDTH, 2.5).fill(COLORS.teal);
+  // Top decorative tri-tone brand bar across full page width (Navy + Brand Blue + Brand Orange)
+  doc.rect(0, 0, PAGE_WIDTH, 6.5).fill(COLORS.navy);
+  doc.rect(0, 6.5, PAGE_WIDTH * 0.72, 2.4).fill(COLORS.teal);
+  doc.rect(PAGE_WIDTH * 0.72, 6.5, PAGE_WIDTH * 0.28, 2.4).fill(COLORS.brandOrange);
 
-  const headerY = 24;
-  drawCorporateLogo(doc, MARGIN_X, headerY, 46);
+  const headerY = 18;
+  let leftBottomY = headerY + 54;
 
-  // Company identity (middle-left)
-  const infoX = MARGIN_X + 56;
-  const infoWidth = 285;
-  doc
-    .fillColor(COLORS.navy)
-    .font('Helvetica-Bold')
-    .fontSize(13.5)
-    .text(isp.name.toUpperCase(), infoX, headerY + 1, { width: infoWidth });
+  if (logoBuf) {
+    // Official horizontal wordmark logo (1783x682 -> ~146x56 pt)
+    doc.image(logoBuf, MARGIN_X - 2, headerY, { width: 152 });
 
-  doc
-    .fillColor(COLORS.teal)
-    .font('Helvetica-Bold')
-    .fontSize(7.8)
-    .text('INTERNET SERVICE PROVIDER & BILLING MANAGEMENT', infoX, headerY + 18, {
-      width: infoWidth,
-      characterSpacing: 0.4,
-    });
-
-  doc
-    .fillColor(COLORS.slateMuted)
-    .font('Helvetica')
-    .fontSize(7.8)
-    .text(`${isp.address}`, infoX, headerY + 29, { width: infoWidth, lineGap: 1.5 });
-  doc.text(`Telp / WhatsApp: ${isp.phone}`, infoX, doc.y + 1, { width: infoWidth });
+    const subY = headerY + 57;
+    doc
+      .fillColor(COLORS.slateDark)
+      .font('Helvetica-Bold')
+      .fontSize(7.6)
+      .text(isp.name.toUpperCase(), MARGIN_X, subY, { width: 330, lineBreak: false });
+    doc
+      .fillColor(COLORS.slateMuted)
+      .font('Helvetica')
+      .fontSize(7.5)
+      .text(`${isp.address}  •  Telp / WA: ${isp.phone}`, MARGIN_X, subY + 10.5, {
+        width: 335,
+        lineBreak: false,
+        ellipsis: true,
+      });
+    leftBottomY = subY + 21;
+  } else {
+    drawCorporateLogo(doc, MARGIN_X, headerY + 4, 46);
+    const infoX = MARGIN_X + 56;
+    const infoWidth = 285;
+    doc
+      .fillColor(COLORS.navy)
+      .font('Helvetica-Bold')
+      .fontSize(13.5)
+      .text(isp.name.toUpperCase(), infoX, headerY + 5, { width: infoWidth });
+    doc
+      .fillColor(COLORS.teal)
+      .font('Helvetica-Bold')
+      .fontSize(7.8)
+      .text('INTERNET SERVICE PROVIDER & BILLING MANAGEMENT', infoX, headerY + 22, {
+        width: infoWidth,
+        characterSpacing: 0.4,
+      });
+    doc
+      .fillColor(COLORS.slateMuted)
+      .font('Helvetica')
+      .fontSize(7.8)
+      .text(`${isp.address}`, infoX, headerY + 33, { width: infoWidth, lineGap: 1.5 });
+    doc.text(`Telp / WhatsApp: ${isp.phone}`, infoX, doc.y + 1, { width: infoWidth });
+    leftBottomY = Math.max(headerY + 54, doc.y + 2);
+  }
 
   // Formal Document Control Box (right, SOP Akuntansi style)
-  const metaW = 166;
+  const metaW = 168;
   const metaX = PAGE_WIDTH - MARGIN_X - metaW;
-  const metaH = 54;
+  const metaY = headerY + 6;
+  const metaH = 56;
   doc
-    .roundedRect(metaX, headerY, metaW, metaH, 4)
+    .roundedRect(metaX, metaY, metaW, metaH, 4)
     .fillAndStroke('#f8fafc', COLORS.border);
 
   const metaRows: Array<[string, string]> = [
@@ -295,23 +346,23 @@ function drawLetterhead(
     ['Dicetak', fmtPrintTimestamp(printedAt)],
     ['Mata Uang', 'IDR (Rupiah)'],
   ];
-  let my = headerY + 6;
+  let my = metaY + 7;
   for (const [label, val] of metaRows) {
     doc
       .fillColor(COLORS.slateMuted)
       .font('Helvetica')
       .fontSize(7.3)
-      .text(label, metaX + 7, my, { width: 46, lineBreak: false });
+      .text(label, metaX + 8, my, { width: 46, lineBreak: false });
     doc
       .fillColor(COLORS.slateDark)
       .font('Helvetica-Bold')
       .fontSize(7.3)
-      .text(`: ${val}`, metaX + 52, my, { width: metaW - 58, lineBreak: false, ellipsis: true });
-    my += 11.2;
+      .text(`: ${val}`, metaX + 53, my, { width: metaW - 60, lineBreak: false, ellipsis: true });
+    my += 11.4;
   }
 
-  // Classic Kop Surat double horizontal rule
-  const ruleY = Math.max(headerY + metaH + 8, doc.y + 6);
+  // Classic Kop Surat double horizontal rule (Navy + subtle Brand Orange)
+  const ruleY = Math.max(metaY + metaH + 10, leftBottomY + 6);
   doc
     .strokeColor(COLORS.navy)
     .lineWidth(1.6)
@@ -319,26 +370,26 @@ function drawLetterhead(
     .lineTo(PAGE_WIDTH - MARGIN_X, ruleY)
     .stroke();
   doc
-    .strokeColor(COLORS.teal)
-    .lineWidth(0.6)
+    .strokeColor(COLORS.brandOrange)
+    .lineWidth(0.75)
     .moveTo(MARGIN_X, ruleY + 3)
     .lineTo(PAGE_WIDTH - MARGIN_X, ruleY + 3)
     .stroke();
 
   // Report Formal Title Banner
-  const titleY = ruleY + 12;
+  const titleY = ruleY + 11;
   doc
     .fillColor(COLORS.navy)
     .font('Helvetica-Bold')
-    .fontSize(12.5)
+    .fontSize(12.3)
     .text(reportTitle, MARGIN_X, titleY, { width: CONTENT_WIDTH, align: 'center' });
   doc
     .fillColor(COLORS.slateMuted)
     .font('Helvetica')
-    .fontSize(8.8)
-    .text(reportSubtitle, MARGIN_X, titleY + 16, { width: CONTENT_WIDTH, align: 'center' });
+    .fontSize(8.6)
+    .text(reportSubtitle, MARGIN_X, titleY + 15.5, { width: CONTENT_WIDTH, align: 'center' });
 
-  return titleY + 34;
+  return titleY + 33;
 }
 
 /**
@@ -350,31 +401,39 @@ function drawContinuationHeader(
   docNumber: string,
   periodLabel: string,
 ): number {
-  doc.rect(0, 0, PAGE_WIDTH, 5).fill(COLORS.navy);
-  doc.rect(0, 5, PAGE_WIDTH, 1.8).fill(COLORS.teal);
+  const logoBuf = getOfficialLogoBuffer();
 
-  doc
-    .fillColor(COLORS.navy)
-    .font('Helvetica-Bold')
-    .fontSize(8.5)
-    .text(ispName.toUpperCase(), MARGIN_X, 16, { width: 260, lineBreak: false });
+  doc.rect(0, 0, PAGE_WIDTH, 4.5).fill(COLORS.navy);
+  doc.rect(0, 4.5, PAGE_WIDTH * 0.72, 1.8).fill(COLORS.teal);
+  doc.rect(PAGE_WIDTH * 0.72, 4.5, PAGE_WIDTH * 0.28, 1.8).fill(COLORS.brandOrange);
+
+  if (logoBuf) {
+    doc.image(logoBuf, MARGIN_X, 11, { height: 17 });
+  } else {
+    doc
+      .fillColor(COLORS.navy)
+      .font('Helvetica-Bold')
+      .fontSize(8.5)
+      .text(ispName.toUpperCase(), MARGIN_X, 15, { width: 260, lineBreak: false });
+  }
+
   doc
     .fillColor(COLORS.slateMuted)
     .font('Helvetica')
     .fontSize(8)
-    .text(`${docNumber}  •  Periode ${periodLabel}`, MARGIN_X + 260, 16, {
-      width: CONTENT_WIDTH - 260,
+    .text(`${docNumber}  •  Periode ${periodLabel}`, MARGIN_X + 220, 16, {
+      width: CONTENT_WIDTH - 220,
       align: 'right',
       lineBreak: false,
     });
   doc
     .strokeColor(COLORS.border)
     .lineWidth(0.7)
-    .moveTo(MARGIN_X, 29)
-    .lineTo(PAGE_WIDTH - MARGIN_X, 29)
+    .moveTo(MARGIN_X, 32)
+    .lineTo(PAGE_WIDTH - MARGIN_X, 32)
     .stroke();
 
-  return 38;
+  return 41;
 }
 
 /**
