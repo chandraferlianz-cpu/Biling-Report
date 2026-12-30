@@ -367,7 +367,7 @@ export function WhatsappGatewayTab({
                   <div className="alert alert-success" style={{ marginBottom: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
                     <CheckCircle2 size={16} />
                     <span>
-                      WhatsApp terhubung! Pengiriman tagihan bulanan, pengingat H-3, isolir, dan struk lunas akan dikirim otomatis dengan jeda anti-banned (3.5–5.5 detik) &amp; otomatis melewati nomor placeholder <code>081200000000</code>.
+                      WhatsApp terhubung! Pengiriman tagihan bulanan, pengingat H-3, isolir, dan struk lunas akan dikirim otomatis dengan jeda anti-banned (5–10 detik) &amp; otomatis melewati nomor placeholder <code>081200000000</code>.
                     </span>
                   </div>
                 )}

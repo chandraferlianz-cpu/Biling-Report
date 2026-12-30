@@ -24,7 +24,7 @@ export function isValidWhatsAppPhone(phone: string): boolean {
   return true;
 }
 
-// Antrean berurutan dengan jeda acak 3.5–5.5 detik agar pengiriman massal aman dari blokir spam WhatsApp
+// Antrean berurutan dengan jeda acak 5–10 detik agar pengiriman massal aman dari blokir spam WhatsApp
 let sendChain: Promise<void> = Promise.resolve();
 let lastRealSendAt = 0;
 
@@ -35,7 +35,7 @@ function sleep(ms: number): Promise<void> {
 function enqueueRateLimited<T>(task: () => Promise<T>, bypassDelay = false): Promise<T> {
   const run = async () => {
     if (!bypassDelay && env.WHATSAPP_PROVIDER !== 'simulator') {
-      const minGapMs = 3500 + Math.floor(Math.random() * 2000); // 3.5 - 5.5 detik
+      const minGapMs = 5000 + Math.floor(Math.random() * 5001); // 5.0 - 10.0 detik
       const elapsed = Date.now() - lastRealSendAt;
       if (lastRealSendAt > 0 && elapsed < minGapMs) {
         await sleep(minGapMs - elapsed);
@@ -244,7 +244,7 @@ export async function sendWhatsAppNotification(params: {
 /**
  * Antrekan pengiriman WhatsApp di background (non-blocking) agar aksi massal
  * (generate tagihan, reminder H-3, pembayaran massal, auto-isolir) tidak terkena
- * HTTP timeout (mis. 100 detik Cloudflare Tunnel) sambil tetap menjaga jeda anti-banned 3.5–5.5 detik.
+ * HTTP timeout (mis. 100 detik Cloudflare Tunnel) sambil tetap menjaga jeda anti-banned 5–10 detik.
  */
 export async function queueWhatsAppNotification(params: {
   customerId: string;
