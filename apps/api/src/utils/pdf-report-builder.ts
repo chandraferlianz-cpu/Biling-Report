@@ -5,29 +5,19 @@ import { Writable } from 'stream';
 
 const PAGE_WIDTH = 595.28;
 const PAGE_HEIGHT = 841.89;
-const MARGIN_X = 40;
-const CONTENT_WIDTH = PAGE_WIDTH - MARGIN_X * 2; // 515.28 pt
+const MARGIN_X = 42;
+const CONTENT_WIDTH = PAGE_WIDTH - MARGIN_X * 2; // 511.28 pt
 const BOTTOM_LIMIT = 776;
 
-const COLORS = {
-  navy: '#0f2942',
-  navyMid: '#1e3a5f',
-  teal: '#0088cc',
-  tealSoft: '#f0f9ff',
-  brandOrange: '#f04e23',
-  slateDark: '#0f172a',
-  slateText: '#334155',
-  slateMuted: '#64748b',
-  border: '#cbd5e1',
-  borderLight: '#e2e8f0',
-  zebra: '#f8fafc',
-  totalBg: '#eef2f6',
-  emerald: '#047857',
-  emeraldSoft: '#ecfdf5',
-  rose: '#be123c',
-  roseSoft: '#fff1f2',
-  amber: '#b45309',
-  amberSoft: '#fffbeb',
+const INK = {
+  black: '#111111',
+  text: '#222222',
+  muted: '#555555',
+  rule: '#222222',
+  border: '#cccccc',
+  borderLight: '#e2e2e2',
+  headerBg: '#f2f2f2',
+  totalBg: '#f5f5f5',
   white: '#ffffff',
 };
 
@@ -195,7 +185,9 @@ function fmtDateLongIndo(date: Date): string {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).format(date).split('-');
+  })
+    .format(date)
+    .split('-');
   const y = Number(parts[0]);
   const m = Number(parts[1]);
   const d = Number(parts[2]);
@@ -216,52 +208,7 @@ function fmtPrintTimestamp(date: Date): string {
 }
 
 /**
- * Draws a crisp vector corporate emblem (dark navy rounded badge with teal fiber-signal arcs & "G" monogram).
- */
-function drawCorporateLogo(doc: PDFKit.PDFDocument, x: number, y: number, size = 44) {
-  doc.save();
-
-  // Outer rounded navy badge
-  doc.roundedRect(x, y, size, size, 9).fill(COLORS.navy);
-
-  // Subtle teal top-right accent corner arc
-  doc
-    .save()
-    .roundedRect(x, y, size, size, 9)
-    .clip();
-  doc.circle(x + size - 4, y + 6, size * 0.48).fillOpacity(0.22).fill(COLORS.teal);
-  doc.restore();
-
-  // Signal wave arcs (wireless/ISP motif using quadratic curves)
-  const cx = x + size * 0.5;
-  doc
-    .strokeColor(COLORS.teal)
-    .lineWidth(1.8)
-    .lineCap('round');
-  doc
-    .moveTo(cx - 12, y + 13)
-    .quadraticCurveTo(cx, y + 4, cx + 12, y + 13)
-    .stroke();
-  doc
-    .moveTo(cx - 7.5, y + 17)
-    .quadraticCurveTo(cx, y + 11, cx + 7.5, y + 17)
-    .stroke();
-
-  // Bold white monogram letter in center-bottom
-  doc
-    .fillColor(COLORS.white)
-    .font('Helvetica-Bold')
-    .fontSize(17)
-    .text('G', x, y + 20, { width: size, align: 'center', lineBreak: false });
-
-  // Small teal indicator dot
-  doc.circle(cx, y + 18, 2).fill('#2dd4bf');
-
-  doc.restore();
-}
-
-/**
- * Draws the formal Indonesian accounting Kop Surat (letterhead) + document metadata box + title.
+ * Kop surat sederhana & resmi: logo di kiri, info dokumen polos di kanan, garis ganda hitam klasik.
  */
 function drawLetterhead(
   doc: PDFKit.PDFDocument,
@@ -277,123 +224,100 @@ function drawLetterhead(
   const { isp, docNumber, periodLabel, reportTitle, reportSubtitle, printedAt } = params;
   const logoBuf = getOfficialLogoBuffer();
 
-  // Top decorative tri-tone brand bar across full page width (Navy + Brand Blue + Brand Orange)
-  doc.rect(0, 0, PAGE_WIDTH, 6.5).fill(COLORS.navy);
-  doc.rect(0, 6.5, PAGE_WIDTH * 0.72, 2.4).fill(COLORS.teal);
-  doc.rect(PAGE_WIDTH * 0.72, 6.5, PAGE_WIDTH * 0.28, 2.4).fill(COLORS.brandOrange);
-
-  const headerY = 18;
-  let leftBottomY = headerY + 54;
+  const headerY = 28;
+  let leftBottomY = headerY + 46;
 
   if (logoBuf) {
-    // Official horizontal wordmark logo (1783x682 -> ~146x56 pt)
-    doc.image(logoBuf, MARGIN_X - 2, headerY, { width: 152 });
-
-    const subY = headerY + 57;
+    doc.image(logoBuf, MARGIN_X, headerY, { width: 122 });
+    const subY = headerY + 49;
     doc
-      .fillColor(COLORS.slateDark)
+      .fillColor(INK.black)
       .font('Helvetica-Bold')
-      .fontSize(7.6)
-      .text(isp.name.toUpperCase(), MARGIN_X, subY, { width: 330, lineBreak: false });
+      .fontSize(8)
+      .text(isp.name.toUpperCase(), MARGIN_X, subY, { width: 320, lineBreak: false });
     doc
-      .fillColor(COLORS.slateMuted)
+      .fillColor(INK.muted)
       .font('Helvetica')
       .fontSize(7.5)
-      .text(`${isp.address}  •  Telp / WA: ${isp.phone}`, MARGIN_X, subY + 10.5, {
-        width: 335,
+      .text(`${isp.address} | Telp: ${isp.phone}`, MARGIN_X, subY + 10.5, {
+        width: 330,
         lineBreak: false,
         ellipsis: true,
       });
     leftBottomY = subY + 21;
   } else {
-    drawCorporateLogo(doc, MARGIN_X, headerY + 4, 46);
-    const infoX = MARGIN_X + 56;
-    const infoWidth = 285;
     doc
-      .fillColor(COLORS.navy)
+      .fillColor(INK.black)
       .font('Helvetica-Bold')
-      .fontSize(13.5)
-      .text(isp.name.toUpperCase(), infoX, headerY + 5, { width: infoWidth });
+      .fontSize(13)
+      .text(isp.name.toUpperCase(), MARGIN_X, headerY + 2, { width: 320 });
     doc
-      .fillColor(COLORS.teal)
-      .font('Helvetica-Bold')
-      .fontSize(7.8)
-      .text('INTERNET SERVICE PROVIDER & BILLING MANAGEMENT', infoX, headerY + 22, {
-        width: infoWidth,
-        characterSpacing: 0.4,
-      });
-    doc
-      .fillColor(COLORS.slateMuted)
+      .fillColor(INK.muted)
       .font('Helvetica')
-      .fontSize(7.8)
-      .text(`${isp.address}`, infoX, headerY + 33, { width: infoWidth, lineGap: 1.5 });
-    doc.text(`Telp / WhatsApp: ${isp.phone}`, infoX, doc.y + 1, { width: infoWidth });
-    leftBottomY = Math.max(headerY + 54, doc.y + 2);
+      .fontSize(8)
+      .text(isp.address, MARGIN_X, headerY + 19, { width: 320 });
+    doc.text(`Telp / WA: ${isp.phone}`, MARGIN_X, doc.y + 1, { width: 320 });
+    leftBottomY = Math.max(headerY + 46, doc.y + 4);
   }
 
-  // Formal Document Control Box (right, SOP Akuntansi style)
-  const metaW = 168;
+  // Info dokumen polos rata kanan (tanpa kotak warna)
+  const metaW = 165;
   const metaX = PAGE_WIDTH - MARGIN_X - metaW;
-  const metaY = headerY + 6;
-  const metaH = 56;
-  doc
-    .roundedRect(metaX, metaY, metaW, metaH, 4)
-    .fillAndStroke('#f8fafc', COLORS.border);
-
   const metaRows: Array<[string, string]> = [
     ['No. Dok', docNumber],
     ['Periode', periodLabel],
-    ['Dicetak', fmtPrintTimestamp(printedAt)],
+    ['Cetak', fmtPrintTimestamp(printedAt)],
     ['Mata Uang', 'IDR (Rupiah)'],
   ];
-  let my = metaY + 7;
+
+  let my = headerY + 6;
   for (const [label, val] of metaRows) {
     doc
-      .fillColor(COLORS.slateMuted)
+      .fillColor(INK.muted)
       .font('Helvetica')
-      .fontSize(7.3)
-      .text(label, metaX + 8, my, { width: 46, lineBreak: false });
+      .fontSize(7.5)
+      .text(label, metaX, my, { width: 46, lineBreak: false });
     doc
-      .fillColor(COLORS.slateDark)
-      .font('Helvetica-Bold')
-      .fontSize(7.3)
-      .text(`: ${val}`, metaX + 53, my, { width: metaW - 60, lineBreak: false, ellipsis: true });
-    my += 11.4;
+      .fillColor(INK.black)
+      .font('Helvetica')
+      .fontSize(7.5)
+      .text(`: ${val}`, metaX + 46, my, { width: metaW - 46, lineBreak: false, ellipsis: true });
+    my += 11.5;
   }
 
-  // Classic Kop Surat double horizontal rule (Navy + subtle Brand Orange)
-  const ruleY = Math.max(metaY + metaH + 10, leftBottomY + 6);
+  // Garis kop surat klasik (tebal + tipis hitam)
+  const ruleY = Math.max(my + 6, leftBottomY + 6);
   doc
-    .strokeColor(COLORS.navy)
-    .lineWidth(1.6)
+    .strokeColor(INK.rule)
+    .lineWidth(1.4)
     .moveTo(MARGIN_X, ruleY)
     .lineTo(PAGE_WIDTH - MARGIN_X, ruleY)
     .stroke();
   doc
-    .strokeColor(COLORS.brandOrange)
-    .lineWidth(0.75)
-    .moveTo(MARGIN_X, ruleY + 3)
-    .lineTo(PAGE_WIDTH - MARGIN_X, ruleY + 3)
+    .strokeColor(INK.rule)
+    .lineWidth(0.5)
+    .moveTo(MARGIN_X, ruleY + 2.6)
+    .lineTo(PAGE_WIDTH - MARGIN_X, ruleY + 2.6)
     .stroke();
 
-  // Report Formal Title Banner
-  const titleY = ruleY + 11;
+  // Judul laporan sederhana rata tengah
+  const titleY = ruleY + 12;
   doc
-    .fillColor(COLORS.navy)
+    .fillColor(INK.black)
     .font('Helvetica-Bold')
-    .fontSize(12.3)
+    .fontSize(11.5)
     .text(reportTitle, MARGIN_X, titleY, { width: CONTENT_WIDTH, align: 'center' });
   doc
-    .fillColor(COLORS.slateMuted)
+    .fillColor(INK.muted)
     .font('Helvetica')
-    .fontSize(8.6)
-    .text(reportSubtitle, MARGIN_X, titleY + 15.5, { width: CONTENT_WIDTH, align: 'center' });
+    .fontSize(8.5)
+    .text(reportSubtitle, MARGIN_X, titleY + 15, { width: CONTENT_WIDTH, align: 'center' });
 
-  return titleY + 33;
+  return titleY + 34;
 }
 
 /**
- * Draws a compact continuation header when a report spans multiple pages.
+ * Header halaman lanjutan polos & minimalis.
  */
 function drawContinuationHeader(
   doc: PDFKit.PDFDocument,
@@ -401,104 +325,80 @@ function drawContinuationHeader(
   docNumber: string,
   periodLabel: string,
 ): number {
-  const logoBuf = getOfficialLogoBuffer();
-
-  doc.rect(0, 0, PAGE_WIDTH, 4.5).fill(COLORS.navy);
-  doc.rect(0, 4.5, PAGE_WIDTH * 0.72, 1.8).fill(COLORS.teal);
-  doc.rect(PAGE_WIDTH * 0.72, 4.5, PAGE_WIDTH * 0.28, 1.8).fill(COLORS.brandOrange);
-
-  if (logoBuf) {
-    doc.image(logoBuf, MARGIN_X, 11, { height: 17 });
-  } else {
-    doc
-      .fillColor(COLORS.navy)
-      .font('Helvetica-Bold')
-      .fontSize(8.5)
-      .text(ispName.toUpperCase(), MARGIN_X, 15, { width: 260, lineBreak: false });
-  }
-
   doc
-    .fillColor(COLORS.slateMuted)
-    .font('Helvetica')
+    .fillColor(INK.black)
+    .font('Helvetica-Bold')
     .fontSize(8)
-    .text(`${docNumber}  •  Periode ${periodLabel}`, MARGIN_X + 220, 16, {
+    .text(ispName.toUpperCase(), MARGIN_X, 20, { width: 250, lineBreak: false });
+  doc
+    .fillColor(INK.muted)
+    .font('Helvetica')
+    .fontSize(7.8)
+    .text(`${docNumber} — Periode ${periodLabel}`, MARGIN_X + 220, 20, {
       width: CONTENT_WIDTH - 220,
       align: 'right',
       lineBreak: false,
     });
   doc
-    .strokeColor(COLORS.border)
-    .lineWidth(0.7)
+    .strokeColor(INK.border)
+    .lineWidth(0.6)
     .moveTo(MARGIN_X, 32)
     .lineTo(PAGE_WIDTH - MARGIN_X, 32)
     .stroke();
 
-  return 41;
+  return 42;
 }
 
 /**
- * Draws 4 executive KPI boxes side by side.
+ * Baris ringkasan polos bergaya spreadsheet (tanpa kartu warna / sudut melengkung).
  */
-function drawKpiCards(
+function drawPlainSummaryStrip(
   doc: PDFKit.PDFDocument,
   startY: number,
-  cards: Array<{
-    label: string;
-    value: string;
-    sub: string;
-    accent: string;
-    bg: string;
-  }>,
+  items: Array<{ label: string; value: string; note: string }>,
 ): number {
-  const gap = 8;
-  const cardW = (CONTENT_WIDTH - gap * (cards.length - 1)) / cards.length;
-  const cardH = 52;
+  const colW = CONTENT_WIDTH / items.length;
+  const rowH = 42;
 
-  cards.forEach((card, idx) => {
-    const cx = MARGIN_X + idx * (cardW + gap);
-    doc
-      .roundedRect(cx, startY, cardW, cardH, 4)
-      .fillAndStroke(card.bg, COLORS.borderLight);
+  doc
+    .strokeColor(INK.border)
+    .lineWidth(0.6)
+    .rect(MARGIN_X, startY, CONTENT_WIDTH, rowH)
+    .stroke();
 
-    // Top accent bar inside card
-    doc.rect(cx, startY, cardW, 3).fill(card.accent);
-
-    doc
-      .fillColor(COLORS.slateMuted)
-      .font('Helvetica-Bold')
-      .fontSize(7)
-      .text(card.label.toUpperCase(), cx + 8, startY + 8, {
-        width: cardW - 16,
-        lineBreak: false,
-        ellipsis: true,
-      });
+  items.forEach((item, idx) => {
+    const cx = MARGIN_X + idx * colW;
+    if (idx > 0) {
+      doc
+        .strokeColor(INK.border)
+        .lineWidth(0.5)
+        .moveTo(cx, startY)
+        .lineTo(cx, startY + rowH)
+        .stroke();
+    }
 
     doc
-      .fillColor(card.accent)
-      .font('Helvetica-Bold')
-      .fontSize(11.5)
-      .text(card.value, cx + 8, startY + 20, {
-        width: cardW - 16,
-        lineBreak: false,
-        ellipsis: true,
-      });
-
-    doc
-      .fillColor(COLORS.slateMuted)
+      .fillColor(INK.muted)
       .font('Helvetica')
       .fontSize(7)
-      .text(card.sub, cx + 8, startY + 37, {
-        width: cardW - 16,
-        lineBreak: false,
-        ellipsis: true,
-      });
+      .text(item.label, cx + 7, startY + 6, { width: colW - 14, lineBreak: false, ellipsis: true });
+    doc
+      .fillColor(INK.black)
+      .font('Helvetica-Bold')
+      .fontSize(10)
+      .text(item.value, cx + 7, startY + 17, { width: colW - 14, lineBreak: false, ellipsis: true });
+    doc
+      .fillColor(INK.muted)
+      .font('Helvetica')
+      .fontSize(6.8)
+      .text(item.note, cx + 7, startY + 30.5, { width: colW - 14, lineBreak: false, ellipsis: true });
   });
 
-  return startY + cardH + 14;
+  return startY + rowH + 14;
 }
 
 /**
- * Draws a formal section heading (e.g. "I. IKHTISAR LAPORAN LABA RUGI").
+ * Judul bagian polos (tanpa hiasan/ikon warna).
  */
 function drawSectionHeading(
   doc: PDFKit.PDFDocument,
@@ -512,15 +412,13 @@ function drawSectionHeading(
     currY = drawContinuationHeader(doc, contCtx.ispName, contCtx.docNumber, contCtx.periodLabel);
   }
 
-  // Left teal accent pill
-  doc.rect(MARGIN_X, currY + 1, 3.5, 12).fill(COLORS.teal);
   doc
-    .fillColor(COLORS.navy)
+    .fillColor(INK.black)
     .font('Helvetica-Bold')
-    .fontSize(9.5)
-    .text(title, MARGIN_X + 9, currY + 2, { width: CONTENT_WIDTH - 10 });
+    .fontSize(9.2)
+    .text(title, MARGIN_X, currY, { width: CONTENT_WIDTH });
 
-  return currY + 18;
+  return currY + 14;
 }
 
 interface TableColumn {
@@ -535,12 +433,10 @@ interface TableRow {
   isSubtotal?: boolean;
   isGrandTotal?: boolean;
   indentFirst?: boolean;
-  textColor?: string;
 }
 
 /**
- * Draws a full SOP Akuntansi table with navy headers, hairline grid borders, zebra stripes,
- * automatic page-break header repetition, and double-underline accounting totals.
+ * Tabel pembukuan standar: header abu muda + garis hitam tipis, isi putih bersih, garis ganda pada total.
  */
 function drawAccountingTable(
   doc: PDFKit.PDFDocument,
@@ -551,26 +447,49 @@ function drawAccountingTable(
   emptyMessage = 'Tidak ada data pada periode ini.',
 ): number {
   let y = startY;
-  const headerH = 21;
+  const headerH = 20;
   const padX = 5;
-  const padY = 4.5;
+  const padY = 4;
 
   const drawHeaderRow = (hy: number) => {
-    doc.rect(MARGIN_X, hy, CONTENT_WIDTH, headerH).fill(COLORS.navy);
+    doc.rect(MARGIN_X, hy, CONTENT_WIDTH, headerH).fill(INK.headerBg);
+
+    // Garis atas & bawah header hitam tipis
+    doc
+      .strokeColor(INK.rule)
+      .lineWidth(0.8)
+      .moveTo(MARGIN_X, hy)
+      .lineTo(MARGIN_X + CONTENT_WIDTH, hy)
+      .stroke();
+    doc
+      .strokeColor(INK.rule)
+      .lineWidth(0.8)
+      .moveTo(MARGIN_X, hy + headerH)
+      .lineTo(MARGIN_X + CONTENT_WIDTH, hy + headerH)
+      .stroke();
+
+    // Garis samping & pemisah kolom header
+    doc.strokeColor(INK.border).lineWidth(0.5);
+    doc.moveTo(MARGIN_X, hy).lineTo(MARGIN_X, hy + headerH).stroke();
+    doc.moveTo(MARGIN_X + CONTENT_WIDTH, hy).lineTo(MARGIN_X + CONTENT_WIDTH, hy + headerH).stroke();
+
     let x = MARGIN_X;
-    for (const col of columns) {
+    columns.forEach((col, cIdx) => {
+      if (cIdx > 0) {
+        doc.strokeColor(INK.border).lineWidth(0.5).moveTo(x, hy).lineTo(x, hy + headerH).stroke();
+      }
       doc
-        .fillColor(COLORS.white)
+        .fillColor(INK.black)
         .font('Helvetica-Bold')
         .fontSize(7.6)
-        .text(col.label, x + padX, hy + 6.5, {
+        .text(col.label, x + padX, hy + 6, {
           width: col.width - padX * 2,
           align: col.align || 'left',
           lineBreak: false,
           ellipsis: true,
         });
       x += col.width;
-    }
+    });
     return hy + headerH;
   };
 
@@ -582,29 +501,30 @@ function drawAccountingTable(
   y = drawHeaderRow(y);
 
   if (rows.length === 0) {
-    const emptyH = 24;
+    const emptyH = 22;
     doc
+      .strokeColor(INK.border)
+      .lineWidth(0.5)
       .rect(MARGIN_X, y, CONTENT_WIDTH, emptyH)
-      .fillAndStroke(COLORS.zebra, COLORS.borderLight);
+      .stroke();
     doc
-      .fillColor(COLORS.slateMuted)
+      .fillColor(INK.muted)
       .font('Helvetica-Oblique')
-      .fontSize(8)
-      .text(emptyMessage, MARGIN_X + 8, y + 8, {
+      .fontSize(7.8)
+      .text(emptyMessage, MARGIN_X + 8, y + 7, {
         width: CONTENT_WIDTH - 16,
         align: 'center',
       });
     return y + emptyH + 12;
   }
 
-  rows.forEach((row, rowIdx) => {
+  rows.forEach((row) => {
     const fontName = row.bold || row.isSubtotal || row.isGrandTotal ? 'Helvetica-Bold' : 'Helvetica';
-    const fontSize = row.isGrandTotal ? 8.1 : 7.6;
+    const fontSize = row.isGrandTotal ? 7.9 : 7.6;
 
     doc.font(fontName).fontSize(fontSize);
 
-    // Compute exact dynamic row height based on wrapped cell contents
-    let maxTextH = 10;
+    let maxTextH = 9.5;
     columns.forEach((col, cIdx) => {
       const text = row.cells[cIdx] ?? '';
       const h = doc.heightOfString(text, {
@@ -613,7 +533,7 @@ function drawAccountingTable(
       });
       if (h > maxTextH) maxTextH = h;
     });
-    const rowH = Math.max(18, Math.ceil(maxTextH + padY * 2));
+    const rowH = Math.max(17, Math.ceil(maxTextH + padY * 2));
 
     if (y + rowH > BOTTOM_LIMIT) {
       doc.addPage();
@@ -622,26 +542,25 @@ function drawAccountingTable(
       doc.font(fontName).fontSize(fontSize);
     }
 
-    // Background fill
+    // Latar putih polos (abu sangat tipis hanya pada Grand Total)
     if (row.isGrandTotal) {
-      doc.rect(MARGIN_X, y, CONTENT_WIDTH, rowH).fill(COLORS.tealSoft);
-    } else if (row.isSubtotal) {
-      doc.rect(MARGIN_X, y, CONTENT_WIDTH, rowH).fill(COLORS.totalBg);
-    } else if (rowIdx % 2 === 1) {
-      doc.rect(MARGIN_X, y, CONTENT_WIDTH, rowH).fill(COLORS.zebra);
-    } else {
-      doc.rect(MARGIN_X, y, CONTENT_WIDTH, rowH).fill(COLORS.white);
+      doc.rect(MARGIN_X, y, CONTENT_WIDTH, rowH).fill(INK.totalBg);
     }
 
-    // Outer & column hairline grid borders
-    doc.strokeColor(COLORS.borderLight).lineWidth(0.5);
+    // Garis kisi tipis standar
+    doc.strokeColor(INK.borderLight).lineWidth(0.45);
     doc.rect(MARGIN_X, y, CONTENT_WIDTH, rowH).stroke();
+
+    // Garis tepi kiri & kanan tabel lebih tegas
+    doc.strokeColor(INK.border).lineWidth(0.5);
+    doc.moveTo(MARGIN_X, y).lineTo(MARGIN_X, y + rowH).stroke();
+    doc.moveTo(MARGIN_X + CONTENT_WIDTH, y).lineTo(MARGIN_X + CONTENT_WIDTH, y + rowH).stroke();
 
     let x = MARGIN_X;
     columns.forEach((col, cIdx) => {
       if (cIdx > 0) {
         doc
-          .strokeColor(COLORS.borderLight)
+          .strokeColor(INK.borderLight)
           .lineWidth(0.45)
           .moveTo(x, y)
           .lineTo(x, y + rowH)
@@ -649,12 +568,9 @@ function drawAccountingTable(
       }
       const text = row.cells[cIdx] ?? '';
       const extraLeft = row.indentFirst && cIdx === 1 ? 10 : 0;
-      const cellColor =
-        row.textColor ||
-        (row.isGrandTotal ? COLORS.navy : row.isSubtotal ? COLORS.slateDark : COLORS.slateText);
 
       doc
-        .fillColor(cellColor)
+        .fillColor(row.bold || row.isSubtotal || row.isGrandTotal ? INK.black : INK.text)
         .font(fontName)
         .fontSize(fontSize)
         .text(text, x + padX + extraLeft, y + padY, {
@@ -665,39 +581,49 @@ function drawAccountingTable(
       x += col.width;
     });
 
-    // Classic accounting top border & double underline on Grand Total row
     if (row.isSubtotal || row.isGrandTotal) {
       doc
-        .strokeColor(COLORS.navy)
-        .lineWidth(0.8)
+        .strokeColor(INK.rule)
+        .lineWidth(0.7)
         .moveTo(MARGIN_X, y)
         .lineTo(MARGIN_X + CONTENT_WIDTH, y)
         .stroke();
     }
     if (row.isGrandTotal) {
       doc
-        .strokeColor(COLORS.navy)
-        .lineWidth(0.9)
+        .strokeColor(INK.rule)
+        .lineWidth(0.8)
         .moveTo(MARGIN_X, y + rowH)
         .lineTo(MARGIN_X + CONTENT_WIDTH, y + rowH)
         .stroke();
       doc
-        .strokeColor(COLORS.navy)
-        .lineWidth(0.9)
-        .moveTo(MARGIN_X, y + rowH + 2.2)
-        .lineTo(MARGIN_X + CONTENT_WIDTH, y + rowH + 2.2)
+        .strokeColor(INK.rule)
+        .lineWidth(0.8)
+        .moveTo(MARGIN_X, y + rowH + 2)
+        .lineTo(MARGIN_X + CONTENT_WIDTH, y + rowH + 2)
         .stroke();
-      y += 2.2;
+      y += 2;
     }
 
     y += rowH;
   });
 
-  return y + 12;
+  // Garis penutup bawah tabel (lewati jika baris terakhir sudah punya garis ganda total)
+  const lastRow = rows[rows.length - 1];
+  if (!lastRow?.isGrandTotal) {
+    doc
+      .strokeColor(INK.border)
+      .lineWidth(0.6)
+      .moveTo(MARGIN_X, y)
+      .lineTo(MARGIN_X + CONTENT_WIDTH, y)
+      .stroke();
+  }
+
+  return y + 13;
 }
 
 /**
- * Draws the formal Indonesian accounting signature/approval block (Pengesahan / Serah Terima).
+ * Blok tanda tangan sederhana standar dokumen kantor Indonesia.
  */
 function drawSignatureBlock(
   doc: PDFKit.PDFDocument,
@@ -712,44 +638,44 @@ function drawSignatureBlock(
   contCtx: { ispName: string; docNumber: string; periodLabel: string },
 ) {
   let y = startY + 8;
-  const blockH = 92;
+  const blockH = 90;
   if (y + blockH > BOTTOM_LIMIT) {
     doc.addPage();
     y = drawContinuationHeader(doc, contCtx.ispName, contCtx.docNumber, contCtx.periodLabel) + 8;
   }
 
   const colW = 210;
-  const leftX = MARGIN_X + 12;
-  const rightX = PAGE_WIDTH - MARGIN_X - colW - 12;
+  const leftX = MARGIN_X + 10;
+  const rightX = PAGE_WIDTH - MARGIN_X - colW - 10;
 
   doc
-    .fillColor(COLORS.slateMuted)
+    .fillColor(INK.text)
     .font('Helvetica')
     .fontSize(8)
     .text(params.cityAndDate, rightX, y, { width: colW, align: 'center' });
 
   const roleY = y + 13;
   doc
-    .fillColor(COLORS.slateDark)
-    .font('Helvetica-Bold')
-    .fontSize(8.3)
+    .fillColor(INK.black)
+    .font('Helvetica')
+    .fontSize(8.2)
     .text(params.leftRole, leftX, roleY, { width: colW, align: 'center' });
   doc.text(params.rightRole, rightX, roleY, { width: colW, align: 'center' });
 
-  const lineY = roleY + 54;
+  const lineY = roleY + 52;
   doc
-    .strokeColor(COLORS.slateDark)
-    .lineWidth(0.7)
-    .moveTo(leftX + 22, lineY)
-    .lineTo(leftX + colW - 22, lineY)
+    .strokeColor(INK.rule)
+    .lineWidth(0.6)
+    .moveTo(leftX + 24, lineY)
+    .lineTo(leftX + colW - 24, lineY)
     .stroke();
   doc
-    .moveTo(rightX + 22, lineY)
-    .lineTo(rightX + colW - 22, lineY)
+    .moveTo(rightX + 24, lineY)
+    .lineTo(rightX + colW - 24, lineY)
     .stroke();
 
   doc
-    .fillColor(COLORS.slateDark)
+    .fillColor(INK.black)
     .font('Helvetica-Bold')
     .fontSize(8.2)
     .text(params.leftName, leftX, lineY + 4, { width: colW, align: 'center' });
@@ -757,7 +683,7 @@ function drawSignatureBlock(
 }
 
 /**
- * Stamps consistent running footers with page numbers ("Halaman X dari Y") on every buffered page.
+ * Footer tipis dengan nomor halaman ("Halaman X dari Y").
  */
 function stampFooters(doc: PDFKit.PDFDocument, ispName: string, docNumber: string) {
   const range = doc.bufferedPageRange();
@@ -767,29 +693,24 @@ function stampFooters(doc: PDFKit.PDFDocument, ispName: string, docNumber: strin
     const prevBottom = doc.page.margins.bottom;
     doc.page.margins.bottom = 0;
 
-    const footerY = PAGE_HEIGHT - 30;
+    const footerY = PAGE_HEIGHT - 28;
     doc
-      .strokeColor(COLORS.border)
-      .lineWidth(0.6)
-      .moveTo(MARGIN_X, footerY - 6)
-      .lineTo(PAGE_WIDTH - MARGIN_X, footerY - 6)
+      .strokeColor(INK.border)
+      .lineWidth(0.5)
+      .moveTo(MARGIN_X, footerY - 5)
+      .lineTo(PAGE_WIDTH - MARGIN_X, footerY - 5)
       .stroke();
 
     doc
-      .fillColor(COLORS.slateMuted)
+      .fillColor(INK.muted)
       .font('Helvetica')
-      .fontSize(7.2)
-      .text(
-        `Dokumen resmi dicetak otomatis oleh Biling-Report • ${ispName} (${docNumber})`,
-        MARGIN_X,
-        footerY,
-        { width: 380, lineBreak: false },
-      );
+      .fontSize(7)
+      .text(`${ispName} | ${docNumber}`, MARGIN_X, footerY, { width: 350, lineBreak: false });
 
     doc
-      .fillColor(COLORS.navy)
-      .font('Helvetica-Bold')
-      .fontSize(7.4)
+      .fillColor(INK.text)
+      .font('Helvetica')
+      .fontSize(7.2)
       .text(`Halaman ${i - range.start + 1} dari ${totalPages}`, PAGE_WIDTH - MARGIN_X - 110, footerY, {
         width: 110,
         align: 'right',
@@ -813,7 +734,7 @@ export function renderOwnerRecapPdf(input: OwnerRecapPdfInput, stream: Writable)
     info: {
       Title: `Laporan Keuangan & Rekap Pendapatan - ${periodLabel}`,
       Author: input.isp.name,
-      Creator: 'Biling-Report Accounting Engine',
+      Creator: 'Biling-Report',
     },
   });
   doc.pipe(stream);
@@ -823,7 +744,7 @@ export function renderOwnerRecapPdf(input: OwnerRecapPdfInput, stream: Writable)
     docNumber,
     periodLabel,
     reportTitle: 'LAPORAN KEUANGAN & REKAP PENDAPATAN BULANAN',
-    reportSubtitle: `Periode Pembukuan: ${periodLabel}  •  Rekapitulasi Seluruh User / Kolektor & Arus Kas`,
+    reportSubtitle: `Periode: ${periodLabel}`,
     printedAt,
   });
 
@@ -831,58 +752,49 @@ export function renderOwnerRecapPdf(input: OwnerRecapPdfInput, stream: Writable)
   const netProfit = totalRev - input.totalExpense;
   const marginPct = totalRev > 0 ? Math.round((netProfit / totalRev) * 100) : 0;
 
-  y = drawKpiCards(doc, y, [
+  y = drawPlainSummaryStrip(doc, y, [
     {
       label: 'Total Pendapatan',
       value: fmtRp(totalRev),
-      sub: `${input.ownerSummary.totalCollectedClients} klien (${input.ownerSummary.totalTransactions} tx)`,
-      accent: COLORS.emerald,
-      bg: COLORS.emeraldSoft,
+      note: `${input.ownerSummary.totalCollectedClients} klien (${input.ownerSummary.totalTransactions} tx)`,
     },
     {
       label: 'Total Pengeluaran',
       value: fmtRp(input.totalExpense),
-      sub: `${input.expenses.length} pos beban operasional`,
-      accent: COLORS.rose,
-      bg: COLORS.roseSoft,
+      note: `${input.expenses.length} pos biaya`,
     },
     {
       label: 'Laba / (Rugi) Bersih',
       value: fmtRp(netProfit, true),
-      sub: `Margin laba bersih: ${marginPct}%`,
-      accent: netProfit >= 0 ? COLORS.navy : COLORS.rose,
-      bg: '#f1f5f9',
+      note: `Margin: ${marginPct}%`,
     },
     {
       label: 'Piutang / Tunggakan',
       value: fmtRp(input.totalArrears),
-      sub: `${input.arrearsInvoiceCount} invoice belum lunas`,
-      accent: COLORS.amber,
-      bg: COLORS.amberSoft,
+      note: `${input.arrearsInvoiceCount} invoice belum lunas`,
     },
   ]);
 
-  // === BAGIAN I: IKHTISAR LABA RUGI (SOP AKUNTANSI) ===
-  y = drawSectionHeading(doc, y, 'I. IKHTISAR LAPORAN LABA RUGI (INCOME STATEMENT)', contCtx);
+  // 1. Ikhtisar Laba Rugi
+  y = drawSectionHeading(doc, y, 'I. Ikhtisar Laporan Laba Rugi', contCtx);
 
   const pnlRows: TableRow[] = [
     { cells: ['4000', 'PENDAPATAN USAHA', ''], bold: true },
     {
-      cells: ['4101', 'Pendapatan Tagihan Internet — Tunai Kasir', fmtRp(input.ownerSummary.totalCash)],
+      cells: ['4101', 'Pendapatan Tagihan Internet - Tunai Kasir', fmtRp(input.ownerSummary.totalCash)],
       indentFirst: true,
     },
     {
-      cells: ['4102', 'Pendapatan Tagihan Internet — Transfer Bank', fmtRp(input.ownerSummary.totalTransfer)],
+      cells: ['4102', 'Pendapatan Tagihan Internet - Transfer Bank', fmtRp(input.ownerSummary.totalTransfer)],
       indentFirst: true,
     },
     {
-      cells: ['4103', 'Pendapatan Tagihan Internet — Online Payment Gateway', fmtRp(input.ownerSummary.totalOnlineGateway)],
+      cells: ['4103', 'Pendapatan Tagihan Internet - Payment Gateway Online', fmtRp(input.ownerSummary.totalOnlineGateway)],
       indentFirst: true,
     },
     {
-      cells: ['', 'TOTAL PENDAPATAN USAHA', fmtRp(totalRev)],
+      cells: ['', 'Total Pendapatan Usaha', fmtRp(totalRev)],
       isSubtotal: true,
-      textColor: COLORS.emerald,
     },
     { cells: ['5000', 'BEBAN & PENGELUARAN OPERASIONAL', ''], bold: true },
   ];
@@ -890,13 +802,13 @@ export function renderOwnerRecapPdf(input: OwnerRecapPdfInput, stream: Writable)
   const expCats = Object.entries(input.expenseByCategory);
   if (expCats.length === 0) {
     pnlRows.push({
-      cells: ['5100', 'Tidak ada beban operasional tercatat pada periode ini', fmtRp(0)],
+      cells: ['5100', 'Tidak ada beban operasional pada periode ini', fmtRp(0)],
       indentFirst: true,
     });
   } else {
     expCats.forEach(([cat, amt], idx) => {
       pnlRows.push({
-        cells: [`510${idx + 1}`, `Beban Operasional — ${cat}`, fmtRp(amt)],
+        cells: [`510${idx + 1}`, `Beban Operasional - ${cat}`, fmtRp(amt)],
         indentFirst: true,
       });
     });
@@ -904,14 +816,12 @@ export function renderOwnerRecapPdf(input: OwnerRecapPdfInput, stream: Writable)
 
   pnlRows.push(
     {
-      cells: ['', 'TOTAL BEBAN OPERASIONAL', fmtRp(input.totalExpense)],
+      cells: ['', 'Total Beban Operasional', fmtRp(input.totalExpense)],
       isSubtotal: true,
-      textColor: COLORS.rose,
     },
     {
-      cells: ['', `LABA / (RUGI) BERSIH PERIODE ${periodLabel.toUpperCase()} (MARGIN ${marginPct}%)`, fmtRp(netProfit, true)],
+      cells: ['', `LABA / (RUGI) BERSIH PERIODE ${periodLabel.toUpperCase()}`, fmtRp(netProfit, true)],
       isGrandTotal: true,
-      textColor: netProfit >= 0 ? COLORS.navy : COLORS.rose,
     },
   );
 
@@ -919,22 +829,22 @@ export function renderOwnerRecapPdf(input: OwnerRecapPdfInput, stream: Writable)
     doc,
     y,
     [
-      { label: 'Kode Akun', width: 62, align: 'center' },
-      { label: 'Uraian Pos Akuntansi', width: 323, align: 'left' },
+      { label: 'Kode', width: 56, align: 'center' },
+      { label: 'Uraian Akun', width: 325, align: 'left' },
       { label: 'Jumlah (IDR)', width: 130.28, align: 'right' },
     ],
     pnlRows,
     contCtx,
   );
 
-  // === BAGIAN II: REKAP SETORAN & COLLECT PER USER ===
-  y = drawSectionHeading(doc, y, 'II. REKAPITULASI SETORAN & COLLECT PER USER / KOLEKTOR', contCtx);
+  // 2. Rekap Setoran per User / Kolektor
+  y = drawSectionHeading(doc, y, 'II. Rekapitulasi Setoran per User / Kolektor', contCtx);
 
   const userRows: TableRow[] = input.cashiers.map((c, idx) => ({
     cells: [
       String(idx + 1),
-      `${c.cashierName}\n(${c.role})`,
-      `${c.collectedClientCount} klien\n(${c.txCount} tx)`,
+      `${c.cashierName} (${c.role})`,
+      `${c.collectedClientCount} klien (${c.txCount} tx)`,
       fmtRp(c.cashTotal),
       fmtRp(c.transferTotal),
       fmtRp(c.grandTotal),
@@ -953,7 +863,7 @@ export function renderOwnerRecapPdf(input: OwnerRecapPdfInput, stream: Writable)
       cells: [
         '',
         'TOTAL SETORAN SELURUH USER',
-        `${input.ownerSummary.totalCollectedClients} klien\n(${sumTx} tx)`,
+        `${input.ownerSummary.totalCollectedClients} klien (${sumTx} tx)`,
         fmtRp(sumCash),
         fmtRp(sumTf),
         fmtRp(sumGrand),
@@ -968,23 +878,23 @@ export function renderOwnerRecapPdf(input: OwnerRecapPdfInput, stream: Writable)
     y,
     [
       { label: 'No', width: 24, align: 'center' },
-      { label: 'Nama User & Role', width: 118, align: 'left' },
-      { label: 'Di-collect', width: 54, align: 'center' },
-      { label: 'Tunai', width: 80, align: 'right' },
-      { label: 'Transfer', width: 80, align: 'right' },
-      { label: 'Total Setoran', width: 84, align: 'right' },
-      { label: 'Sisa Binaan', width: 75.28, align: 'right' },
+      { label: 'Nama User', width: 108, align: 'left' },
+      { label: 'Di-collect', width: 74, align: 'center' },
+      { label: 'Tunai', width: 76, align: 'right' },
+      { label: 'Transfer', width: 76, align: 'right' },
+      { label: 'Total Setoran', width: 80, align: 'right' },
+      { label: 'Sisa Binaan', width: 73.28, align: 'right' },
     ],
     userRows,
     contCtx,
     'Belum ada data setoran user / kolektor pada periode ini.',
   );
 
-  // === BAGIAN III: RINCIAN BUKU KAS MASUK ===
+  // 3. Rincian Kas Masuk
   y = drawSectionHeading(
     doc,
     y,
-    `III. RINCIAN BUKU KAS MASUK / PEMBAYARAN DITERIMA (${input.payments.length} TRANSAKSI)`,
+    `III. Rincian Buku Kas Masuk (${input.payments.length} Transaksi)`,
     contCtx,
   );
 
@@ -993,7 +903,7 @@ export function renderOwnerRecapPdf(input: OwnerRecapPdfInput, stream: Writable)
       String(idx + 1),
       fmtDateShort(p.paidAt),
       p.invoiceNo,
-      `${p.customerName}\n(${p.pppoeUsername})`,
+      `${p.customerName} (${p.pppoeUsername})`,
       METHOD_SHORT[p.method] || p.method,
       p.actorName,
       fmtRp(p.amount),
@@ -1012,11 +922,11 @@ export function renderOwnerRecapPdf(input: OwnerRecapPdfInput, stream: Writable)
     y,
     [
       { label: 'No', width: 24, align: 'center' },
-      { label: 'Tanggal', width: 56, align: 'center' },
-      { label: 'No. Invoice', width: 98, align: 'left' },
-      { label: 'Pelanggan / PPPoE', width: 128, align: 'left' },
-      { label: 'Metode', width: 56, align: 'center' },
-      { label: 'User/Kasir', width: 68, align: 'left' },
+      { label: 'Tanggal', width: 54, align: 'center' },
+      { label: 'No. Invoice', width: 96, align: 'left' },
+      { label: 'Pelanggan / PPPoE', width: 132, align: 'left' },
+      { label: 'Metode', width: 52, align: 'center' },
+      { label: 'Kasir', width: 68, align: 'left' },
       { label: 'Nominal', width: 85.28, align: 'right' },
     ],
     payRows,
@@ -1024,11 +934,11 @@ export function renderOwnerRecapPdf(input: OwnerRecapPdfInput, stream: Writable)
     'Belum ada transaksi pembayaran masuk pada periode ini.',
   );
 
-  // === BAGIAN IV: RINCIAN PENGELUARAN OPERASIONAL ===
+  // 4. Rincian Pengeluaran
   y = drawSectionHeading(
     doc,
     y,
-    `IV. RINCIAN BEBAN & PENGELUARAN OPERASIONAL (${input.expenses.length} POS)`,
+    `IV. Rincian Pengeluaran Operasional (${input.expenses.length} Pos)`,
     contCtx,
   );
 
@@ -1040,7 +950,6 @@ export function renderOwnerRecapPdf(input: OwnerRecapPdfInput, stream: Writable)
     expRows.push({
       cells: ['', '', '', 'TOTAL PENGELUARAN OPERASIONAL', fmtRp(input.totalExpense)],
       isGrandTotal: true,
-      textColor: COLORS.rose,
     });
   }
 
@@ -1049,8 +958,8 @@ export function renderOwnerRecapPdf(input: OwnerRecapPdfInput, stream: Writable)
     y,
     [
       { label: 'No', width: 24, align: 'center' },
-      { label: 'Tanggal', width: 64, align: 'center' },
-      { label: 'Kategori', width: 88, align: 'left' },
+      { label: 'Tanggal', width: 62, align: 'center' },
+      { label: 'Kategori', width: 86, align: 'left' },
       { label: 'Uraian Pengeluaran', width: 249, align: 'left' },
       { label: 'Nominal', width: 90.28, align: 'right' },
     ],
@@ -1063,9 +972,9 @@ export function renderOwnerRecapPdf(input: OwnerRecapPdfInput, stream: Writable)
     doc,
     y,
     {
-      leftRole: 'Disiapkan / Diverifikasi Oleh,',
+      leftRole: 'Disiapkan Oleh,',
       leftName: '( Admin Keuangan / Billing )',
-      rightRole: `Mengetahui & Menyetujui,`,
+      rightRole: 'Mengetahui & Menyetujui,',
       rightName: `( Pimpinan / Owner ${input.isp.name} )`,
       cityAndDate: `Lamongan, ${fmtDateLongIndo(printedAt)}`,
     },
@@ -1079,10 +988,11 @@ export function renderOwnerRecapPdf(input: OwnerRecapPdfInput, stream: Writable)
 export function renderPerUserPdf(input: PerUserPdfInput, stream: Writable): void {
   const printedAt = new Date();
   const periodLabel = `${MONTH_FULL[input.month - 1]} ${input.year}`;
-  const userCode = input.user.name
-    .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, '')
-    .slice(0, 10) || 'USER';
+  const userCode =
+    input.user.name
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '')
+      .slice(0, 10) || 'USER';
   const docNumber = `LAP-USR/${userCode}/${input.year}/${String(input.month).padStart(2, '0')}`;
   const contCtx = { ispName: input.isp.name, docNumber, periodLabel };
 
@@ -1091,9 +1001,9 @@ export function renderPerUserPdf(input: PerUserPdfInput, stream: Writable): void
     margin: MARGIN_X,
     bufferPages: true,
     info: {
-      Title: `Laporan Collect User ${input.user.name} - ${periodLabel}`,
+      Title: `Laporan Setoran ${input.user.name} - ${periodLabel}`,
       Author: input.isp.name,
-      Creator: 'Biling-Report Accounting Engine',
+      Creator: 'Biling-Report',
     },
   });
   doc.pipe(stream);
@@ -1103,46 +1013,38 @@ export function renderPerUserPdf(input: PerUserPdfInput, stream: Writable): void
     docNumber,
     periodLabel,
     reportTitle: 'LAPORAN PERTANGGUNGJAWABAN & SETORAN KOLEKTOR',
-    reportSubtitle: `Akun User: ${input.user.name} (${input.user.role})  •  Periode: ${periodLabel}`,
+    reportSubtitle: `User: ${input.user.name} (${input.user.role}) | Periode: ${periodLabel}`,
     printedAt,
   });
 
-  y = drawKpiCards(doc, y, [
+  y = drawPlainSummaryStrip(doc, y, [
     {
-      label: 'Klien Sudah Di-collect',
+      label: 'Klien Di-collect',
       value: `${input.summary.collectedClientCount} Klien`,
-      sub: `${input.summary.txCount} transaksi di-approve`,
-      accent: COLORS.teal,
-      bg: COLORS.tealSoft,
+      note: `${input.summary.txCount} transaksi`,
     },
     {
-      label: 'Total Setoran Masuk',
+      label: 'Total Setoran',
       value: fmtRp(input.summary.grandTotal),
-      sub: `Wajib setor periode ${periodLabel}`,
-      accent: COLORS.emerald,
-      bg: COLORS.emeraldSoft,
+      note: `Periode ${periodLabel}`,
     },
     {
       label: 'Tunai / Transfer',
       value: fmtRp(input.summary.cashTotal),
-      sub: `Transfer Bank: ${fmtRp(input.summary.transferTotal)}`,
-      accent: COLORS.navy,
-      bg: '#f1f5f9',
+      note: `Transfer: ${fmtRp(input.summary.transferTotal)}`,
     },
     {
       label: 'Sisa Belum Tertagih',
       value: fmtRp(input.summary.assignedUnpaidTotal),
-      sub:
+      note:
         input.summary.assignedCustomerCount > 0
           ? `${input.summary.assignedPaidCount}/${input.summary.assignedCustomerCount} binaan lunas (${input.summary.collectionRate}%)`
-          : 'Akses kolektor umum',
-      accent: input.summary.assignedUnpaidTotal > 0 ? COLORS.rose : COLORS.emerald,
-      bg: input.summary.assignedUnpaidTotal > 0 ? COLORS.roseSoft : COLORS.emeraldSoft,
+          : 'Kolektor umum',
     },
   ]);
 
-  // === BAGIAN I: RINGKASAN PERTANGGUNGJAWABAN ===
-  y = drawSectionHeading(doc, y, 'I. RINGKASAN PERTANGGUNGJAWABAN SETORAN', contCtx);
+  // 1. Ringkasan Setoran
+  y = drawSectionHeading(doc, y, 'I. Ringkasan Pertanggungjawaban Setoran', contCtx);
 
   const summaryRows: TableRow[] = [
     { cells: ['1', 'Nama User / Kolektor', `${input.user.name} (${input.user.role})`] },
@@ -1159,7 +1061,6 @@ export function renderPerUserPdf(input: PerUserPdfInput, stream: Writable): void
     {
       cells: ['', 'TOTAL SETORAN DITERIMA USER INI', fmtRp(input.summary.grandTotal)],
       isGrandTotal: true,
-      textColor: COLORS.emerald,
     },
   ];
 
@@ -1168,18 +1069,18 @@ export function renderPerUserPdf(input: PerUserPdfInput, stream: Writable): void
     y,
     [
       { label: 'No', width: 28, align: 'center' },
-      { label: 'Keterangan Pertanggungjawaban', width: 322, align: 'left' },
-      { label: 'Nilai / Jumlah', width: 165.28, align: 'right' },
+      { label: 'Keterangan', width: 318, align: 'left' },
+      { label: 'Jumlah / Nilai', width: 165.28, align: 'right' },
     ],
     summaryRows,
     contCtx,
   );
 
-  // === BAGIAN II: DETAIL NAMA KLIEN SUDAH DI-COLLECT ===
+  // 2. Detail Daftar Klien Sudah Di-collect
   y = drawSectionHeading(
     doc,
     y,
-    `II. DETAIL DAFTAR KLIEN YANG SUDAH DI-COLLECT (${input.paymentsReceived.length} TRANSAKSI)`,
+    `II. Daftar Klien yang Sudah Di-collect (${input.paymentsReceived.length} Transaksi)`,
     contCtx,
   );
 
@@ -1188,7 +1089,7 @@ export function renderPerUserPdf(input: PerUserPdfInput, stream: Writable): void
       String(idx + 1),
       fmtDateShort(p.paidAt),
       p.invoiceNo,
-      `${p.customerName}\n(${p.pppoeUsername})`,
+      `${p.customerName} (${p.pppoeUsername})`,
       p.packageName,
       METHOD_SHORT[p.method] || p.method,
       fmtRp(p.amount),
@@ -1215,9 +1116,9 @@ export function renderPerUserPdf(input: PerUserPdfInput, stream: Writable): void
     y,
     [
       { label: 'No', width: 24, align: 'center' },
-      { label: 'Tanggal', width: 58, align: 'center' },
-      { label: 'No. Invoice', width: 98, align: 'left' },
-      { label: 'Nama Klien & PPPoE', width: 140, align: 'left' },
+      { label: 'Tanggal', width: 56, align: 'center' },
+      { label: 'No. Invoice', width: 96, align: 'left' },
+      { label: 'Nama Klien / PPPoE', width: 140, align: 'left' },
       { label: 'Paket', width: 56, align: 'center' },
       { label: 'Metode', width: 54, align: 'center' },
       { label: 'Nominal', width: 85.28, align: 'right' },
@@ -1227,19 +1128,19 @@ export function renderPerUserPdf(input: PerUserPdfInput, stream: Writable): void
     `Belum ada klien yang di-collect oleh ${input.user.name} pada periode ${periodLabel}.`,
   );
 
-  // === BAGIAN III: DAFTAR KLIEN BINAAN BELUM BAYAR (JIKA ADA) ===
+  // 3. Klien Binaan Belum Bayar (jika ada)
   if (input.unpaidAssigned.length > 0) {
     y = drawSectionHeading(
       doc,
       y,
-      `III. DAFTAR KLIEN BINAAN BELUM BAYAR / SISA PIUTANG (${input.unpaidAssigned.length} KLIEN)`,
+      `III. Daftar Klien Binaan Belum Bayar (${input.unpaidAssigned.length} Klien)`,
       contCtx,
     );
 
     const unpaidRows: TableRow[] = input.unpaidAssigned.map((c, idx) => ({
       cells: [
         String(idx + 1),
-        `${c.fullName}\n(${c.pppoeUsername})`,
+        `${c.fullName} (${c.pppoeUsername})`,
         c.packageName,
         c.invoiceStatus === 'BELUM_TERBIT' ? 'BELUM TERBIT' : c.invoiceStatus,
         fmtRp(c.totalAmount),
@@ -1258,7 +1159,6 @@ export function renderPerUserPdf(input: PerUserPdfInput, stream: Writable): void
         fmtRp(totalUnpaidRem),
       ],
       isGrandTotal: true,
-      textColor: COLORS.rose,
     });
 
     y = drawAccountingTable(
@@ -1266,9 +1166,9 @@ export function renderPerUserPdf(input: PerUserPdfInput, stream: Writable): void
       y,
       [
         { label: 'No', width: 24, align: 'center' },
-        { label: 'Nama Klien & PPPoE', width: 176, align: 'left' },
+        { label: 'Nama Klien / PPPoE', width: 174, align: 'left' },
         { label: 'Paket', width: 64, align: 'center' },
-        { label: 'Status', width: 78, align: 'center' },
+        { label: 'Status', width: 76, align: 'center' },
         { label: 'Tagihan', width: 86, align: 'right' },
         { label: 'Sisa Piutang', width: 87.28, align: 'right' },
       ],
