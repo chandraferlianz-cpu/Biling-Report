@@ -424,15 +424,20 @@ async function buildCashierReconciliationData(params: {
 
   const map = new Map<string, CashierEntry>();
   const collectedCustomerSets = new Map<string, Set<string>>();
+  const uniqueAssignedUnpaidMap = new Map<string, number>();
 
   for (const u of staffUsers) {
+    const hasRestrictedAssignment =
+      u.restrictToAssignedCustomers && u.role !== 'OWNER' && u.role !== 'ADMIN';
+    const effectiveAssigned = hasRestrictedAssignment ? u.assignedCustomers : [];
+
     let assignedTargetTotal = 0;
     let assignedPaidCount = 0;
     let assignedUnpaidCount = 0;
     let assignedPaidTotal = 0;
     let assignedUnpaidTotal = 0;
 
-    for (const rel of u.assignedCustomers) {
+    for (const rel of effectiveAssigned) {
       const cust = rel.customer;
       const inv = cust.invoices[0];
       const pkgPrice = Number(cust.package.price);
@@ -446,6 +451,9 @@ async function buildCashierReconciliationData(params: {
         assignedTargetTotal += total;
         assignedPaidTotal += paid;
         assignedUnpaidTotal += remaining;
+        if (remaining > 0) {
+          uniqueAssignedUnpaidMap.set(cust.id, remaining);
+        }
         if (inv.status === 'PAID' || remaining <= 0) {
           assignedPaidCount += 1;
         } else {
@@ -455,6 +463,7 @@ async function buildCashierReconciliationData(params: {
         assignedTargetTotal += pkgPrice;
         assignedUnpaidTotal += pkgPrice;
         assignedUnpaidCount += 1;
+        uniqueAssignedUnpaidMap.set(cust.id, pkgPrice);
       }
     }
 
@@ -469,8 +478,8 @@ async function buildCashierReconciliationData(params: {
       email: u.email,
       role: u.role,
       isActive: u.isActive,
-      restrictToAssignedCustomers: u.restrictToAssignedCustomers,
-      assignedCustomerCount: u.assignedCustomers.length,
+      restrictToAssignedCustomers: hasRestrictedAssignment,
+      assignedCustomerCount: effectiveAssigned.length,
       assignedTargetTotal,
       assignedPaidCount,
       assignedUnpaidCount,
@@ -552,6 +561,11 @@ async function buildCashierReconciliationData(params: {
     return a.cashierName.localeCompare(b.cashierName);
   });
 
+  const uniqueAssignedUnpaidTotal = Array.from(uniqueAssignedUnpaidMap.values()).reduce(
+    (sum, v) => sum + v,
+    0,
+  );
+
   return {
     period: { month, year },
     range: { start, end },
@@ -563,6 +577,7 @@ async function buildCashierReconciliationData(params: {
       totalCollectedClients: allCollectedCustomers.size,
       totalTransactions: allPayments.length,
       staffCount: cashiers.filter((c) => c.userId !== null).length,
+      uniqueAssignedUnpaidTotal,
     },
     cashiers,
   };
@@ -648,13 +663,19 @@ async function buildCollectorDetailData(params: {
     return null;
   }
 
+  const hasRestrictedAssignment =
+    targetUser.restrictToAssignedCustomers &&
+    targetUser.role !== 'OWNER' &&
+    targetUser.role !== 'ADMIN';
+  const effectiveAssignedRows = hasRestrictedAssignment ? assignedRows : [];
+
   let assignedTargetTotal = 0;
   let assignedPaidCount = 0;
   let assignedUnpaidCount = 0;
   let assignedPaidTotal = 0;
   let assignedUnpaidTotal = 0;
 
-  const assignedClients = assignedRows.map((rel) => {
+  const assignedClients = effectiveAssignedRows.map((rel) => {
     const c = rel.customer;
     const inv = c.invoices[0];
     const pkgPrice = Number(c.package.price);

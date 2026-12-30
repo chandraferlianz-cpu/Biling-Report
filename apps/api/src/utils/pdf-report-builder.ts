@@ -86,6 +86,7 @@ export interface OwnerRecapPdfInput {
     totalCollectedClients: number;
     totalTransactions: number;
     staffCount: number;
+    uniqueAssignedUnpaidTotal?: number;
   };
   totalExpense: number;
   totalArrears: number;
@@ -856,7 +857,9 @@ export function renderOwnerRecapPdf(input: OwnerRecapPdfInput, stream: Writable)
     const sumCash = input.cashiers.reduce((s, c) => s + c.cashTotal, 0);
     const sumTf = input.cashiers.reduce((s, c) => s + c.transferTotal, 0);
     const sumGrand = input.cashiers.reduce((s, c) => s + c.grandTotal, 0);
-    const sumUnpaid = input.cashiers.reduce((s, c) => s + c.assignedUnpaidTotal, 0);
+    const sumUnpaid =
+      input.ownerSummary.uniqueAssignedUnpaidTotal ??
+      input.cashiers.reduce((s, c) => s + c.assignedUnpaidTotal, 0);
     const sumTx = input.cashiers.reduce((s, c) => s + c.txCount, 0);
 
     userRows.push({

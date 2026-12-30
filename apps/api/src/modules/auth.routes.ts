@@ -254,26 +254,31 @@ router.patch('/users/:id', requireAuth, requireRoles('OWNER', 'ADMIN'), async (r
           ? body.restrictToAssignedCustomers
           : target.restrictToAssignedCustomers;
 
-    const updated = await prisma.user.update({
-      where: { id },
-      data: {
-        ...(body.name !== undefined ? { name: body.name } : {}),
-        ...(nextEmail !== undefined ? { email: nextEmail } : {}),
-        ...(body.role !== undefined ? { role: body.role } : {}),
-        ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
-        restrictToAssignedCustomers: nextRestrict,
-      },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        role: true,
-        isActive: true,
-        restrictToAssignedCustomers: true,
-        createdAt: true,
-        updatedAt: true,
-        _count: { select: { payments: true, expenses: true, assignedCustomers: true } },
-      },
+    const updated = await prisma.$transaction(async (tx) => {
+      if (!nextRestrict) {
+        await tx.userCustomerAccess.deleteMany({ where: { userId: id } });
+      }
+      return tx.user.update({
+        where: { id },
+        data: {
+          ...(body.name !== undefined ? { name: body.name } : {}),
+          ...(nextEmail !== undefined ? { email: nextEmail } : {}),
+          ...(body.role !== undefined ? { role: body.role } : {}),
+          ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
+          restrictToAssignedCustomers: nextRestrict,
+        },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          isActive: true,
+          restrictToAssignedCustomers: true,
+          createdAt: true,
+          updatedAt: true,
+          _count: { select: { payments: true, expenses: true, assignedCustomers: true } },
+        },
+      });
     });
 
     res.json(updated);
