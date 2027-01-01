@@ -70,15 +70,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="shell">
+      {menuOpen && (
+        <div
+          className="sidebar-backdrop"
+          onClick={() => setMenuOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
       <aside className={`sidebar ${menuOpen ? 'open' : ''}`}>
-        <div className="sidebar-brand">
-          <div className="brand-mark">
-            <Wifi size={20} />
+        <div className="sidebar-brand" style={{ justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+            <div className="brand-mark">
+              <Wifi size={20} />
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div className="brand-title">Biling-Report</div>
+              <div className="brand-sub">ISP PPPoE &amp; MikroTik v7</div>
+            </div>
           </div>
-          <div style={{ minWidth: 0 }}>
-            <div className="brand-title">Biling-Report</div>
-            <div className="brand-sub">ISP PPPoE & MikroTik v7</div>
-          </div>
+          <button
+            type="button"
+            className="sidebar-close-btn"
+            onClick={() => setMenuOpen(false)}
+            aria-label="Tutup Menu"
+          >
+            <X size={18} />
+          </button>
         </div>
 
         <nav className="sidebar-nav" aria-label="Navigasi utama">
@@ -110,14 +128,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             onClick={handleLogout}
             className="btn btn-sm"
             style={{
-              background: 'rgba(255,255,255,0.08)',
-              color: '#e2e8f0',
-              padding: '0 9px',
+              background: 'rgba(239,68,68,0.18)',
+              color: '#fecaca',
+              border: '1px solid rgba(239,68,68,0.35)',
+              padding: '0 10px',
+              flexShrink: 0,
             }}
-            title="Keluar"
+            title="Keluar dari akun"
             id="btn-logout"
           >
             <LogOut size={14} />
+            <span>Keluar</span>
           </button>
         </div>
       </aside>
@@ -133,13 +154,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               {menuOpen ? <X size={18} /> : <Menu size={18} />}
             </button>
-            <span style={{ fontWeight: 700, fontSize: 15 }}>
+            <span style={{ fontWeight: 700, fontSize: 15, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {currentNav?.label || 'Biling-Report'}
             </span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
             <span className="badge badge-info">RouterOS v7 REST</span>
-            <span className="badge badge-neutral">{user?.role}</span>
+            <span className="badge badge-neutral topbar-role-badge">{user?.role}</span>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="btn btn-sm topbar-logout-btn"
+              title="Keluar (Logout)"
+              id="btn-topbar-logout"
+            >
+              <LogOut size={14} />
+              <span>Keluar</span>
+            </button>
           </div>
         </header>
 
